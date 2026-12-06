@@ -246,9 +246,10 @@ copy of the request's packet and replies on the same channel or DM.
 - A **route** is one observer and one distinct hop chain. An observer that
   heard the message over three chains counts three routes.
 - **Direct** routes reached an observer with no relays.
-- The link opens CoreScope's page for the packet (`<base_url>/#/packet/<HASH>`),
-  which lists each observer and the path its copy took. It is shortened like
-  `!path`'s links.
+- The link opens CoreScope's map with every observed path of the packet drawn
+  (`<base_url>/#/map?packet=<HASH>&paths=all`). It is shortened like `!path`'s
+  links. It needs CoreScope 3.17.0 or newer; older instances ignore
+  `paths=all` and draw only the first observation's route.
 
 The request costs two messages of airtime, so `!mpath` has a 30 s cooldown.
 

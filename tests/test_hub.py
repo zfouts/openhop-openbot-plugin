@@ -383,7 +383,8 @@ async def test_mpath_acks_then_follows_up_where_the_request_came_from(hub):
     await asyncio.gather(*list(hub._follow_ups))
     pkt = packet_hash(decode_frame_header(raw))
     assert waits == [30] and calls == ["https://cs.example/api/packets/" + pkt.lower()]
-    assert hub.engine.shortener.calls == ["https://cs.example/#/packet/" + pkt.upper()]
+    assert hub.engine.shortener.calls == [
+        "https://cs.example/#/map?packet=" + pkt.upper() + "&paths=all"]
     ack, follow = hub.tx._jobs
     assert follow.text == "@[bob] 3 routes to 2 observers, 1-2 hops https://v.gd/Mp1"
     assert follow.channel_idx == ack.channel_idx == 1

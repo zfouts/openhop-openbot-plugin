@@ -1782,7 +1782,7 @@ function tabCoreScope() {
         field('Link shortener', sel(cs, 'shortener', SHORTENERS, { onchange: showCustom }), '"Custom" is your own v.gd-compatible service. "None" sends the full link, which only fits short paths.')),
       custom),
     h('div', { class: 'card stack' }, h('h2', { text: '!mpath' }),
-      h('p', { text: '!mpath shows every route a message took, as CoreScope\'s observers heard it. The bot answers at once ("@[bob] asking CoreScope\'s observers, back in 30s"), waits for the flood to finish, then asks CoreScope for every copy of that packet and replies: "@[bob] 9 routes to 6 observers, 1-5 hops, 2 direct https://v.gd/AbC123". The link opens CoreScope\'s page for the packet, which lists each observer and the path its copy took.' }),
+      h('p', { text: '!mpath shows every route a message took, as CoreScope\'s observers heard it. The bot answers at once ("@[bob] asking CoreScope\'s observers, back in 30s"), waits for the flood to finish, then asks CoreScope for every copy of that packet and replies: "@[bob] 9 routes to 6 observers, 1-5 hops, 2 direct https://v.gd/AbC123". The link opens CoreScope\'s map with every observed path of the packet drawn (needs CoreScope 3.17.0 or newer).' }),
       h('p', { class: 'hint', text: 'Without CoreScope, !mpath stays silent and !help leaves it out. A route is one observer and one distinct hop chain. Only the packet hash is sent to CoreScope; the shortener gets the packet link.' }),
       h('div', { class: 'grid' },
         field('Wait before answering (seconds)', numIn(cs, 'mpath_wait_s', { min: 5, max: 300, step: 1 }), '5 to 300. Copies keep reaching observers for tens of seconds after the first; 30 catches most of them.')),

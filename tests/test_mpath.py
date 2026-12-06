@@ -122,7 +122,7 @@ def test_observations_reject_bad_hash_before_any_request(bad):
 
 def test_packet_url():
     assert CoreScope("https://cs.example/").packet_url(PKT) == \
-        "https://cs.example/#/packet/9EE40A871B8F697B"
+        "https://cs.example/#/map?packet=9EE40A871B8F697B&paths=all"
 
 
 # -------------------------------------------------------------- summary ----
@@ -168,12 +168,12 @@ def test_report_with_short_link():
     short = Short()
     out = mpath.report(FakeCS(ROWS), short, "bob", PKT)
     assert out == "@[bob] 3 routes to 2 observers, 1-2 hops https://v.gd/Mp1"
-    assert short.calls == ["https://cs.example/#/packet/9EE40A871B8F697B"]
+    assert short.calls == ["https://cs.example/#/map?packet=9EE40A871B8F697B&paths=all"]
 
 
 def test_report_falls_back_to_long_link_then_to_none():
     out = mpath.report(FakeCS(ROWS), Short(fail=True), "bob", PKT)
-    assert out.endswith(" https://cs.example/#/packet/9EE40A871B8F697B")
+    assert out.endswith(" https://cs.example/#/map?packet=9EE40A871B8F697B&paths=all")
     cs = FakeCS(ROWS)
     cs.base = "https://" + "x" * 120 + ".example"
     out = mpath.report(cs, None, "bob", PKT)
