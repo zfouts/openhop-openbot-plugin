@@ -5,8 +5,8 @@ flood reaches each of them over its own chain of relays, and copies keep
 arriving for tens of seconds after the first one lands. So `{mpath}` cannot
 answer at once. It acknowledges, waits `corescope.mpath_wait_s` for the flood
 to settle, then asks CoreScope for every copy of the request's packet and
-sends one frame: the counts, and a link to CoreScope's page for the packet,
-which lists each observer and the path its copy took.
+sends one frame: the counts, and a link to CoreScope's map with every
+observed path of the packet drawn (needs CoreScope 3.17.0 or newer).
 
 Three counting rules:
 
