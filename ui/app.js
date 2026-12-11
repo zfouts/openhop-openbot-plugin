@@ -10,6 +10,11 @@ const API_SETTINGS = '/api/plugins/settings';
 const API_RUNTIME = '/api/plugins/runtime';
 const API_UPDATES = '/api/plugins/updates';
 const API_UPDATE = '/api/plugins/update';
+// openHop's own API, called with your sign-in (the bot has no token)
+const API_IDENTITIES = '/api/identities';
+const API_CREATE_ID = '/api/create_identity';
+const API_DELETE_ID = '/api/delete_identity';
+const API_STATS = '/api/stats';
 // Command ids whose answer depends on this bot, so they don't yield by default (mesh/etiquette.py OWN_VIEW).
 const OWN_VIEW = new Set(['path', 'ping', 'mpath', 'me', 'region', 'about', 'stats']);
 const REPO = 'zfouts/openhop-openbot-plugin';
@@ -686,8 +691,11 @@ function tabStatus() {
     h('button', { type: 'button', text: 'Advert to neighbours', onclick: advert(false) }),
     h('button', { type: 'button', text: 'Advert to whole mesh', onclick: advert(true) }));
   const updBox = h('div'); // kept across refreshes; updCard repaints it only when its data changes
+  const compBox = h('div');
+  if (!ident.list && !ident.error) loadIdentities().then(() => companionCard(compBox));
   const refresh = () => {
     updCard(updBox);
+    if (!ident.busy) companionCard(compBox);
     const s = (rt && rt.status) || {};
     const empty = !rt || !Object.keys(rt).length;
     const c = (rt && rt.counters) || {};
@@ -697,6 +705,7 @@ function tabStatus() {
     const max = Math.max(1, ...Object.values(seen).map(Number));
     const names = { '*': '* unscoped', '?': '? unknown', direct: 'direct' };
     body.replaceChildren(
+      compBox,
       h('div', { class: 'grid' },
         h('div', { class: 'card' }, h('h3', { text: 'Companion' }),
           h('p', {}, pill(empty ? 'no data' : s.companion || 'unknown', empty ? undefined : s.companion === 'connected')),
@@ -1834,6 +1843,178 @@ function tabChannels() {
       field('Admins', chips(d.admins, { ph: 'Public key (hex), then Enter', aria: 'Add an admin key', suggest: () => contacts().map((c) => c.pubkey) }),
         'Only these keys can hide a channel on air ("!channel del #name"), and only by DM: anyone can use an admin\'s name on a channel, not their key.' + (d.admins.length ? ' Now: ' + d.admins.map((a) => nameOf(a) || a.slice(0, 12)).join(', ') + '.' : ''))),
   ), refresh };
+}
+
+// ---------------------------------------------------------------- companion setup
+/* Connect, Turn off/on, Rotate key and Remove, through openHop's identity API.
+ * openHop starts a new companion at once, but a deleted one keeps its port
+ * until openHop restarts, so every new companion gets a port nobody used
+ * since then (setup.retired). A Remove that fails stays shown, with Retry,
+ * until it succeeds or the companion is gone. */
+const ident = { list: null, error: '', started: null, busy: '' };
+const isLocalHost = (host) => ['127.0.0.1', 'localhost', '::1', ''].includes(String(host || '').trim());
+/* setup as it stands now (read only): ports freed by an openHop restart and
+ * a failed remove whose companion is gone are left out. */
+function readSetup() {
+  const raw = isObj(cfg.setup) ? cfg.setup : {};
+  const retired = (Array.isArray(raw.retired) ? raw.retired : []).filter((r) => isObj(r) && (!ident.started || r.at > ident.started));
+  let failed = isObj(raw.remove_failed) ? raw.remove_failed : null;
+  if (failed && ident.list && !ident.list.some((c) => c.name === failed.name)) failed = null;
+  return { retired, remove_failed: failed };
+}
+/* For an action that saves: setup, tidied, to change. */
+function setupState() { cfg.setup = clone(readSetup()); return cfg.setup; }
+async function loadIdentities() {
+  try {
+    const r = await api('GET', API_IDENTITIES);
+    ident.list = ((r.data || {}).configured_companions) || [];
+    ident.error = '';
+  } catch (e) {
+    if (e.auth) return;
+    ident.error = e.message;
+  }
+  try {
+    const r = await api('GET', API_STATS);
+    const st = isObj(r.data) ? r.data : r;
+    if (typeof st.uptime_seconds === 'number') ident.started = Date.now() / 1000 - st.uptime_seconds;
+  } catch (e) { /* only frees held ports sooner */ }
+}
+const compPort = (c) => Number((c.settings || {}).tcp_port);
+function ourCompanion() {
+  if (!ident.list || !isLocalHost(cfg.companion.host)) return null;
+  return ident.list.find((c) => compPort(c) === Number(cfg.companion.port)) || null;
+}
+function freePort() {
+  const used = new Set([...(ident.list || []).map(compPort), ...readSetup().retired.map((r) => r.port)]);
+  for (let p = 5001; p < 5100; p++) if (!used.has(p)) return p;
+  throw new Error('No free port from 5001 to 5099. Restart openHop to free the ports of removed companions.');
+}
+function freeName(base) {
+  const names = new Set((ident.list || []).map((c) => c.name));
+  base = String(base || 'OpenBot').replace(/-\d+$/, '');
+  if (!names.has(base)) return base;
+  for (let i = 2; ; i++) if (!names.has(base + '-' + i)) return base + '-' + i;
+}
+async function commitSetup() {
+  await postConfig(cfg);
+  savedStr = JSON.stringify(cfg);
+  chrome();
+}
+async function createCompanion(nodeName, name) {
+  const port = freePort();
+  const r = await api('POST', API_CREATE_ID, { name: freeName(name), type: 'companion',
+    settings: { node_name: nodeName, tcp_port: port, bind_address: '127.0.0.1' } });
+  return { port, name: (r.data || {}).name, later: /restart required/i.test(r.message || '') };
+}
+async function removeCompanion(name, port) {
+  const st = setupState();
+  try {
+    const r = await api('DELETE', API_DELETE_ID + '?name=' + encodeURIComponent(name) + '&type=companion');
+    st.remove_failed = null;
+    st.retired.push({ port, at: Date.now() / 1000 });
+    return { ok: true, later: /restart required/i.test(r.message || '') };
+  } catch (e) {
+    if (e.auth) throw e;
+    st.remove_failed = { name, port, error: e.message, at: Date.now() / 1000 };
+    return { ok: false, error: e.message };
+  }
+}
+async function waitConnected(port, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 1500));
+    await fetchRuntime();
+    const s = (rt && rt.status) || {};
+    if (Number(s.companion_port) === port && s.companion === 'connected') return true;
+  }
+  return false;
+}
+function companionCard(box) {
+  const s = (rt && rt.status) || {};
+  const st = readSetup();
+  const ours = ourCompanion();
+  const pill = (txt, good) => h('span', { class: 'pill ' + (good === true ? 'ok' : good === false ? 'warn' : ''), text: txt });
+  const run = (label, fn) => async (ev) => {
+    if (isDirty()) { toast('Save or revert your edits first: this saves the configuration.', true); return; }
+    ident.busy = label; companionCard(box);
+    try { await fn(ev); } catch (e) { if (!e.auth) toast(label + ' failed: ' + e.message, true); }
+    ident.busy = '';
+    await loadIdentities(); companionCard(box);
+  };
+  const connect = run('Connect', async () => {
+    await loadIdentities();
+    setupState();
+    const made = await createCompanion((cfg.node.name || '').trim() || 'OpenBot', 'OpenBot');
+    cfg.companion.host = '127.0.0.1'; cfg.companion.port = made.port; cfg.active = true;
+    await commitSetup();
+    toast(made.later ? 'Companion ' + made.name + ' created; openHop must restart to start it.' : 'Companion ' + made.name + ' created on port ' + made.port + '. The bot connects within a few seconds.');
+  });
+  const toggle = run(cfg.active === false ? 'Turn on' : 'Turn off', async () => {
+    cfg.active = cfg.active === false;
+    await commitSetup();
+    toast(cfg.active ? 'Turned on.' : 'Turned off: nothing more goes out, and anything queued was cancelled. The bot keeps listening.');
+  });
+  const rotate = run('Rotate key', async () => {
+    const old = ourCompanion();
+    if (!old) return;
+    if (!confirm('Give the bot a new key?\n\nThe mesh sees it as a new node: DMs to the old key stop working, and anyone who saved it as a contact has to add it again. The bot moves to a new companion (same name on air, new port) and the old one is removed.')) return;
+    await loadIdentities();
+    setupState();
+    const made = await createCompanion((old.settings || {}).node_name || cfg.node.name || 'OpenBot', old.name);
+    if (made.later) { toast('The new companion needs an openHop restart before it works. The bot stays on the old one; remove ' + made.name + ' or restart openHop and rotate again.', true); return; }
+    const oldPort = compPort(old);
+    cfg.companion.port = made.port;
+    await commitSetup();
+    if (!(await waitConnected(made.port, 30000))) {
+      toast('The bot did not connect to the new companion within 30 s; the old one is kept. Check the Activity tab.', true);
+      return;
+    }
+    const res = await removeCompanion(old.name, oldPort);
+    await commitSetup();
+    toast(res.ok ? 'New key in use. The old companion ' + old.name + ' is removed.' : 'New key in use, but removing ' + old.name + ' failed: ' + res.error, !res.ok);
+  });
+  const remove = run('Remove', async () => {
+    const old = ourCompanion();
+    if (!old || !confirm('Remove the bot\'s companion ' + old.name + ' from openHop?\n\nThe bot turns off and its key is gone for good. Connect makes a new one.')) return;
+    cfg.active = false;
+    setupState();
+    const res = await removeCompanion(old.name, compPort(old));
+    await commitSetup();
+    toast(res.ok ? 'Removed ' + old.name + (res.later ? '; openHop frees its port when it restarts.' : '.') : 'Remove failed: ' + res.error, !res.ok);
+  });
+  const retry = run('Retry', async () => {
+    const f = st.remove_failed;
+    if (!f) return;
+    setupState();
+    const res = await removeCompanion(f.name, f.port);
+    await commitSetup();
+    toast(res.ok ? 'Removed ' + f.name + '.' : 'Still failing: ' + res.error, !res.ok);
+  });
+  const busy = !!ident.busy;
+  const btn = (text, fn, cls) => h('button', { type: 'button', class: cls || '', text: ident.busy === text ? text + '…' : text, disabled: busy, onclick: fn });
+  let main;
+  if (!isLocalHost(cfg.companion.host)) {
+    main = h('p', { class: 'hint', text: 'The companion is at ' + cfg.companion.host + ':' + cfg.companion.port + ', not on this repeater. Manage it there.' });
+  } else if (ident.error) {
+    main = h('div', {}, h('p', { class: 'muted', text: 'Could not read openHop\'s companions: ' + ident.error }), btn('Try again', run('Try again', async () => {})));
+  } else if (!ident.list) {
+    main = h('p', { class: 'muted', text: 'Checking openHop…' });
+  } else if (!ours) {
+    main = h('div', { class: 'stack' },
+      h('p', {}, 'No companion on port ' + cfg.companion.port + '. ', h('b', { text: 'Connect' }), ' creates one for the bot (named OpenBot, on a free port, only reachable from this repeater) and points the bot at it.'),
+      h('div', { class: 'row' }, btn('Connect', connect, 'primary')));
+  } else {
+    const on = cfg.active !== false;
+    main = h('div', { class: 'stack' },
+      h('p', {}, pill(on ? (s.companion === 'connected' ? 'on, connected' : 'on, connecting') : 'turned off', on ? s.companion === 'connected' : false), ' ',
+        h('b', { text: ours.name }), ' · on air as ', h('b', { text: (ours.settings || {}).node_name || '?' }), ' · port ' + compPort(ours) + ' · key ',
+        h('span', { class: 'mono', text: String(ours.public_key || '').slice(0, 12) || '?' })),
+      h('div', { class: 'row' }, btn(on ? 'Turn off' : 'Turn on', toggle), btn('Rotate key', rotate), h('span', { class: 'grow' }), btn('Remove', remove, 'danger')),
+      h('p', { class: 'hint', text: 'Turn off stops everything going out at once (queued replies included) but keeps listening. Rotate key gives the bot a new identity on the mesh without restarting openHop.' }));
+  }
+  box.replaceChildren(h('div', { class: 'card stack' }, h('h3', { text: 'Bot companion' }), main,
+    st.remove_failed ? h('div', { class: 'row' }, pill('remove failed', false), h('span', { class: 'grow', text: st.remove_failed.name + ': ' + st.remove_failed.error }), btn('Retry', retry)) : null,
+    st.retired.length ? h('p', { class: 'hint', text: 'Held until openHop restarts (removed companions): port ' + st.retired.map((r) => r.port).join(', ') + '.' }) : null));
 }
 
 // ---------------------------------------------------------------- tab: corescope

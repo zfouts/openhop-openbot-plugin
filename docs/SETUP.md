@@ -18,27 +18,45 @@ On **Plugins**, choose **Install** and upload the wheel. Creating the
 environment takes a minute or two on a Raspberry Pi. **OpenBot** then
 appears as `DISABLED`. Leave it off for now.
 
-## Step 2. Generate the bot's identity
+## Step 2. Give the bot a companion
 
-The bot is a real mesh node with its own keypair.
+The bot is a real mesh node with its own keypair: an openHop companion.
+
+Press **Enable**, open the plugin's page, and on **Status** press **Connect**
+in the **Bot companion** card. It creates a companion named `OpenBot` with a
+new key, on a free port from 5001 up, reachable only from the repeater
+(`127.0.0.1`), and points the bot at it. openHop starts it at once: no
+`config.yaml` edit, no restart. Set **Node name** (step 3) to the name you
+want on air.
+
+The same card has:
+
+- **Turn off / Turn on**: off stops everything going out at once, replies
+  already queued included, but the bot keeps listening and counting.
+- **Rotate key**: a new identity for the bot. It creates a companion with a
+  new key on a new port, moves the bot to it, and once the bot has connected
+  removes the old one. The mesh sees a new node: DMs to the old key stop
+  working, and anyone who saved the bot as a contact must add it again.
+- **Remove**: turns the bot off and deletes its companion. The key is gone.
+
+openHop keeps a removed companion's port until it restarts, so the page never
+reuses one before then. If a removal fails it stays on the card, with
+**Retry**, until it succeeds or the companion is gone.
+
+These buttons use your openHop sign-in. They manage the companion on the
+port the bot is set to; one on another host is left alone.
+
+### Doing it by hand
+
+To use a key you already have, or a companion on another machine, generate a
+key:
 
 ```bash
 /var/lib/openhop_repeater/plugins/openhop.openbot/current/venv/bin/openhop-openbot keygen
 ```
 
-In Docker:
-
-```bash
-docker exec openhop-repeater \
-  /var/lib/openhop_repeater/plugins/openhop.openbot/current/venv/bin/openhop-openbot keygen
-```
-
-Save the `identity_key` line. It is the private key. Lose it and the bot comes
-back as a new node.
-
-## Step 3. Add the companion to the repeater
-
-In the repeater's `config.yaml`:
+(in Docker, prefix `docker exec openhop-repeater`), add it to the repeater's
+`config.yaml`, and restart the repeater:
 
 ```yaml
 identities:
@@ -52,18 +70,18 @@ identities:
         tcp_timeout: 0
 ```
 
-Pick a name that is yours (`alice-bot`), not a generic one. This is the name
-the radio starts with. Once the bot is running, `node.name` in the plugin page
-(step 4) takes over and renames it. Restart the repeater and look for
-`Loaded companion 'YOUR-NODE-NAME': hash=0x.., port=5001, bind=127.0.0.1`.
+Then set the companion host and port on the **Advanced** tab. The bot follows
+a changed host or port within seconds, without a restart. Keep the
+`identity_key`: it is the private key, and without it the bot comes back as a
+new node.
 
-## Step 4. Configure in the plugin page
+## Step 3. Configure in the plugin page
 
 Open the plugin's page on the Plugins screen. Set:
 
 | Setting | Notes |
 |---|---|
-| Companion host/port | `127.0.0.1` and `5001`, matching step 3. |
+| Companion host/port | Set by **Connect** (step 2), or by hand. |
 | Node name | Renames the radio. If set and different from the companion's current name, the bot renames the companion when it connects and whenever you change it. openHop saves the new name into the companion's `node_name` in `config.yaml`, so it survives restarts. Empty leaves the radio's name alone. Max 31 bytes (UTF-8); a longer name is reported as a config problem and not applied. Other nodes see it after the next advert (see [Advertising](#advertising)). |
 | Latitude, longitude | Position is used for `!path` distances. If left empty, the bot uses a position advertised on the companion. `!wx` does not use it: users ask for a place (`!wx 76131`, `!wx Karlsruhe`). |
 | Timezone, units | `America/Chicago` and `imperial` by default. `metric` gives km. |
@@ -76,9 +94,9 @@ restart.
 Every key is in [CONTRACT.md](CONTRACT.md) and the shipped
 `config.default.json`.
 
-## Step 5. Enable and check the log
+## Step 4. Check the log
 
-Press **Enable**, open **Logs**. Within seconds:
+Open **Logs**. Within seconds of connecting:
 
 ```
 device clock sync -> ok
@@ -96,7 +114,7 @@ On every connect the bot:
   never set;
 - reads the companion's contacts to learn names.
 
-## Step 6. Try it
+## Step 5. Try it
 
 In the plugin page, use the test box (it sends a `test` action, see
 [CONTRACT.md](CONTRACT.md#the-_cmd-mailbox)). It runs the real engine and never
@@ -685,7 +703,7 @@ openHop keeps the field through later installs and updates, uploaded or not.
 | Check fails with `plugin not in catalogue: openhop.openbot` | openHop marked the plugin as a catalogue install during a one-click update. Set `"source": "local"` in its `state.json` (the one-time step in [Updating](#updating)), then click **Check again**. |
 | Updates card says **Check failed** | The repeater could not reach GitHub, or hit GitHub's limit of 60 unauthenticated API calls an hour (shared with openHop's own plugin checks). Wait and click **Check again**. |
 | Update failed | The notice shows openHop's error. A failed download changes nothing. A failed install happens after openHop has stopped the bot, so check the plugin's state on the Plugins page and start it if needed; its log has the details. |
-| State `FAILED` or log shows `Companion connection lost ... retry` | Companion not listening. Check step 3, the port, and that nothing else (another plugin, a phone app) holds the companion. |
+| State `FAILED` or log shows `Companion connection lost ... retry` | Companion not listening. Check the Bot companion card on Status (step 2), the port, and that nothing else (another plugin, a phone app) holds the companion. |
 | Bot never answers | Look at the activity list in the plugin page. A `skip` entry names the reason: `channel ... not in scope`, `region ... not in scope`, `protected channel`, `banned (...)`, `requester cooldown`, `command cooldown`, `requester rate limit`. |
 | Someone is ignored and you don't know why | Moderation tab: **Test a name**. A rule or an automatic ban is named; lift an automatic ban there. |
 | No unscoped replies | The channel needs an enabled entry under **Replies to unscoped senders**, the bot needs the channel's key (an error entry says so), and the sender must have sent a plain flood the bot could verify. Check the caps: one per sender per 24 h by default. |

@@ -18,6 +18,26 @@ The shipped `config.default.json` is the complete schema. A saved config is
 deep-merged over it, so a partial config is valid. Lists replace, they do
 not merge.
 
+### Companion and on/off
+
+```json
+"companion": {"host": "127.0.0.1", "port": 5001}, "active": true
+```
+
+A changed `host` or `port` takes effect within seconds: the bot drops its
+session and connects to the new address, with no restart. `active: false`
+turns the bot off: everything queued or waiting to go out is cancelled
+(`tx_log` outcome `dropped`), and from then on it answers nothing and sends
+nothing (replies, unscoped replies, announcements, notifications, the `send`
+action), while it keeps listening, counting and discovering channels.
+
+`setup` belongs to the page's Bot companion card (Connect, Rotate key,
+Remove, which call openHop's identity API with the operator's sign-in); the
+bot ignores it: `{"retired": [{"port": 5003, "at": 1731170000}],
+"remove_failed": null | {"name", "port", "error", "at"}}`. `retired` are
+ports of companions removed since openHop last started (openHop keeps them
+until it restarts), never reused before then.
+
 ### Radio
 
 The companion reports the radio it transmits on; the bot shows it as
@@ -480,7 +500,8 @@ comes back as the action's error.
 {
   "id": "openhop.openbot", "version": "1.0.0",
   "timestamp": 1731170000, "started_at": 1731160000,
-  "status": {"companion": "connected", "node_name": "alice-bot",
+  "status": {"companion": "connected", "companion_host": "127.0.0.1",
+             "companion_port": 5001, "active": true, "node_name": "alice-bot",
              "pubkey": "ab12...", "latitude": 32.9, "longitude": -97.3,
              "radio": {"freq_khz": 910525, "bw_hz": 250000, "sf": 10, "cr": 5,
                        "preamble": 16},

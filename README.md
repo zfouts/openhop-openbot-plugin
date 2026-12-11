@@ -26,6 +26,7 @@ plugin's page in the openHop web UI.
 
 ## Features
 
+- One-click setup: Connect creates the bot's companion from the plugin page (no keygen, no `config.yaml`, no restart), with Turn off, Rotate key and Remove
 - Custom commands with reply templates ([docs/TEMPLATES.md](docs/TEMPLATES.md)), and aliases
 - Scope commands by channel, region, DM or hop count. The bot never replies on Public.
 - A region table that pulls the regions CoreScope knows and marks the ones this radio has verified on air
