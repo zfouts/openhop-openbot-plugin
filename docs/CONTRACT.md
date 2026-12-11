@@ -149,7 +149,12 @@ list (or `null` for `dm`) means "inherit the global value".
 | Direct messages | `scope.allow_dm` | `commands[].dm` | inherit (`null`) |
 | Hop count | `scope.max_hops` | | no limit (`null`) |
 
-Channel names compare case-insensitively with or without the leading `#`.
+Channel names compare case-insensitively. A name listed with `#` means that
+hashtag channel only (`#openbot` never covers a private channel called
+`openbot`, which has its own key); one listed without `#` covers either
+(`bot` covers `#bot`). Sends to a named channel (notifications,
+announcements, `send`) pick the slot with exactly that name first, and refuse
+when the name fits more than one slot.
 `scope.protected_channels` always wins: a command never answers on Public
 even if it is listed.
 

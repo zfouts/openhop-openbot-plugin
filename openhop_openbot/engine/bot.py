@@ -28,6 +28,23 @@ def chan_norm(name: Any) -> str:
     return str(name or "").strip().lstrip("#").strip().lower()
 
 
+def channel_matches(listed: Any, channel: Any) -> bool:
+    """Does a channel named in config (scope, a command) cover ``channel``?
+
+    A name with '#' is that hashtag channel only: '#openbot' must not cover a
+    private channel called 'openbot', which has its own key. A name without
+    '#' covers either, so 'bot' still means '#bot' as it always has. Case
+    never matters."""
+    a, b = str(listed or "").strip().lower(), str(channel or "").strip().lower()
+    if a.startswith("#"):
+        return a == b
+    return chan_norm(a) == chan_norm(b)
+
+
+def _in_channels(channel: Any, listed: Any) -> bool:
+    return any(channel_matches(c, channel) for c in _list(listed))
+
+
 @dataclass
 class Request:
     sender: str
@@ -196,7 +213,7 @@ class Engine:
         if not req.sender or (me and req.sender.strip().lower() == me):
             return None, ""
         scope = self.scope
-        if chan_norm(req.channel) in {chan_norm(c) for c in _list(scope.get("protected_channels"))}:
+        if _in_channels(req.channel, scope.get("protected_channels")):
             return None, ""
         max_hops = scope.get("max_hops")
         if max_hops is not None and req.hops_n is not None and req.hops_n > int(max_hops):
@@ -244,11 +261,10 @@ class Engine:
             if not allow:
                 return False, "DMs not allowed"
         else:
-            ch = chan_norm(req.channel)
-            if ch in {chan_norm(c) for c in _list(scope.get("protected_channels"))}:
+            if _in_channels(req.channel, scope.get("protected_channels")):
                 return False, "protected channel %s" % req.channel
             chans = _list(cmd.get("channels")) or _list(scope.get("channels"))
-            if chans and ch not in {chan_norm(c) for c in chans}:
+            if chans and not _in_channels(req.channel, chans):
                 return False, "channel %s not in scope" % req.channel
 
         regions = _list(cmd.get("regions")) or _list(scope.get("regions"))
