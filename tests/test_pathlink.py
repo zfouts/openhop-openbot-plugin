@@ -139,11 +139,19 @@ def test_custom_shortener_under_a_path_and_with_a_port():
     assert get.calls[-1][0].startswith("https://ex.org:8443/s/create.php?format=simple&url=")
 
 
+def test_custom_shortener_accepts_a_code_under_one_more_segment():
+    # txme.sh answers https://txme.sh/s/<code>
+    get = FakeGet(body="https://txme.sh/s/x7Unqi")
+    assert Shortener("custom", base_url="https://txme.sh", get=get).shorten(LONG) \
+        == "https://txme.sh/s/x7Unqi"
+
+
 @pytest.mark.parametrize("body", [
     "https://v.gd/abc",                       # another service
     "https://short.example.org.evil.net/abc",  # look-alike host
     "http://short.example.org/abc",           # not https
-    "https://short.example.org/a/b",          # deeper path
+    "https://short.example.org/a/b/c",        # deeper than two segments
+    "https://short.example.org/s/",           # empty code
     "Error: Not authorized.",
 ])
 def test_custom_shortener_rejects_anything_but_its_own_links(body):

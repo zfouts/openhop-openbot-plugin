@@ -574,7 +574,7 @@ v.gd's API: the bot calls
 
 and expects the short link back as plain text. `key` is left out when no key
 is set. Only links on the shortener's own host (under its path, if it has
-one) are accepted. The key is never written to the log.
+one) are accepted, as `<shortener_url>/<code>` or `<shortener_url>/<prefix>/<code>`. The key is never written to the log.
 
 | Setting | Default | Meaning |
 |---|---|---|
