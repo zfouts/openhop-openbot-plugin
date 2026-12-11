@@ -35,6 +35,9 @@
           "name": "#bot"
         }
       ],
+      "join": [
+        "#openbot"
+      ],
       "regions": [],
       "scope": {
         "channels": [

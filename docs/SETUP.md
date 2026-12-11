@@ -87,6 +87,7 @@ Open the plugin's page on the Plugins screen. Set:
 | Timezone, units | `America/Chicago` and `imperial` by default. `metric` gives km. |
 | Path hash bytes | `2` by default. Applied to the radio on every connect. |
 | Channels | Slots the bot joins. `#name` channels need no secret; others need `secret` in hex. |
+| Also join | Hashtag channels joined in any free slot, `#openbot` by default (where OpenBot operators meet). Never overwrites a slot; empty the list to stay out. |
 
 Changes are saved to `config.json` and picked up within about 2 seconds. No
 restart.

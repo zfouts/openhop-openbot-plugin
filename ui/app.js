@@ -24,7 +24,7 @@ const DEFAULTS = {
   schema_version: 1, log_level: 'INFO',
   companion: { host: '127.0.0.1', port: 5001 },
   node: { name: '', latitude: null, longitude: null, timezone: 'America/Chicago', units: 'imperial', path_hash_bytes: 2, preamble_symbols: 16 },
-  channels: [], regions: [],
+  channels: [], join: ['#openbot'], regions: [],
   scope: { channels: [], regions: [], allow_dm: true, protected_channels: ['Public'], max_hops: null },
   limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true, quiet_s: 2, quiet_max_s: 15, yield_hop_s: 2, yield_jitter_s: 2, tx_airtime_s_per_hour: 36, max_packet_bytes: 99, max_parts: 4, part_gap_s: 10 },
   bans: [], auto_ban: { enabled: false, strikes: 5, window_s: 600, ban_h: 24 }, nudges: [],
@@ -290,6 +290,7 @@ function validate() {
   opt(c.limits.tx_airtime_s_per_hour, 'Airtime per hour', 1, 3600);
   opt(c.limits.max_packet_bytes, 'Largest packet', 64, 255, true); opt(c.limits.max_parts, 'Most parts per message', 1, 8, true);
   opt(c.limits.part_gap_s, 'Gap between parts', 0, 60);
+  (c.join || []).forEach((n) => { if (!validChan(n)) e.push('Also join: ' + n + ' is not a hashtag channel (#name)'); });
   if (c.discovery) {
     (c.discovery.names || []).forEach((n) => { if (!validChan(n)) e.push('Channels: ' + n + ' is not a channel name (# then up to 31 letters, digits, _ or -)'); });
     (c.discovery.admins || []).forEach((a) => { if (!/^[0-9a-fA-F]{12,64}$/.test(a)) e.push('Channels: admin ' + a + ' is not a public key (12 to 64 hex digits)'); });
@@ -1235,7 +1236,9 @@ function tabScope() {
       h('div', { class: 'row sub-head' }, h('h3', { class: 'grow', text: 'Channel slots on the radio' }),
         h('button', { type: 'button', text: 'Add channel slot', onclick: () => { let n = 1; const used = new Set(cfg.channels.map((c) => c.idx)); while (used.has(n) && n < 40) n++; cfg.channels.push({ idx: n, name: '#' }); changed(); renderCh(); } }), prov),
       h('p', { class: 'hint', text: 'Slot 1 to 39 on the companion radio. Hashtag channels (#name) derive their key from the name; anything else needs a 32-hex secret. Save, then provision to write them to the radio.' }),
-      chRows, pres),
+      chRows, pres,
+      field('Also join, in any free slot', chips(cfg.join, { ph: '#name, then Enter', aria: 'Add a channel to join' }),
+        'Hashtag channels the bot joins in the slot that already has them, or else the first empty slot. It never overwrites a slot. #openbot is where OpenBot operators meet; remove it to stay out.')),
     h('div', { class: 'card stack' }, h('h2', { text: 'Other rules' }),
       h('div', { class: 'checks' },
         check('Answer direct messages by default', s, 'allow_dm', { onchange: sync }),

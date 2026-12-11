@@ -299,7 +299,8 @@ class Hub:
                 self.log_activity("info", detail="turned on")
             if (old.get("node") or {}).get("name") != (cfg.get("node") or {}).get("name"):
                 asyncio.ensure_future(self._apply_node_name())
-            if self._strip_cmd(old.get("channels")) != self._strip_cmd(cfg.get("channels")):
+            if self._strip_cmd(old.get("channels")) != self._strip_cmd(cfg.get("channels")) \
+                    or old.get("join") != cfg.get("join"):
                 if self.client.is_connected():
                     asyncio.ensure_future(self._provision_channels())
             logger.info("config reloaded (%d commands)", len(cfg.get("commands") or []))
@@ -625,18 +626,47 @@ class Hub:
                 ok = False
                 logger.error("channel slot %s (%r) rejected: %s", idx, name, exc)
             self.slots[idx] = {"name": name, "ok": bool(ok)}
+        empty: List[int] = []           # slots the radio said are empty (not just silent)
         for idx in range(40):
             if idx in self.slots:
                 continue
             with contextlib.suppress(Exception):
                 name = await self.client.get_channel(idx)
+                if name == "" and idx > 0:
+                    empty.append(idx)
                 if name:
                     self.slots[idx] = {"name": name, "ok": True}
                     if name.startswith("#"):
                         self.correlator.channel_hashes.setdefault(
                             idx, channel_hash_byte(hashtag_secret(name)))
+        await self._join_channels(empty)
         self._dirty.set()
         return [{"idx": i, **s} for i, s in sorted(self.slots.items())]
+
+    async def _join_channels(self, empty: List[int]) -> None:
+        """``join``: hashtag channels (#openbot by default) in the slot that
+        already holds one, else the first slot the radio reported empty. Never
+        overwrites a slot, nor one that didn't answer."""
+        free = [i for i in empty if i not in self.slots]
+        for name in self.cfg.get("join") or []:
+            if any(s.get("name") == name for s in self.slots.values()):
+                continue
+            idx = free.pop(0) if free else None
+            if idx is None:
+                logger.warning("can't join %s: no free channel slot", name)
+                self.log_activity("error", detail="can't join %s: no free channel slot" % name)
+                continue
+            try:
+                secret = hashtag_secret(name)
+                ok = await self.client.set_channel(idx, name, secret)
+            except Exception as exc:
+                logger.error("joining %s in slot %s failed: %s", name, idx, exc)
+                continue
+            logger.info("channel slot %s = %r (joined) -> %s", idx, name, "ok" if ok else "REFUSED")
+            if ok:
+                self.channel_secrets[idx] = secret
+                self.correlator.channel_hashes[idx] = channel_hash_byte(secret)
+            self.slots[idx] = {"name": name, "ok": bool(ok)}
 
     async def _refresh_contacts(self) -> None:
         try:

@@ -105,6 +105,15 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
         chans.append({"idx": idx, "name": name, **({"secret": secret} if secret else {})})
     cfg["channels"] = chans
 
+    from .mesh.discovery import valid_name
+    join = []
+    for n in _str_list(cfg.get("join")):
+        if not valid_name(n):
+            problems.append(f"join: {n!r} is not a hashtag channel (#name); skipped")
+        elif n not in join:
+            join.append(n)
+    cfg["join"] = join
+
     cmds = []
     seen_ids, seen_trig = set(), set()
     for i, c in enumerate(cfg.get("commands") or []):

@@ -52,6 +52,20 @@ bot ignores it: `{"retired": [{"port": 5003, "at": 1731170000}],
 ports of companions removed since openHop last started (openHop keeps them
 until it restarts), never reused before then.
 
+### Joining channels
+
+```json
+"join": ["#openbot"]
+```
+
+Hashtag channels the bot joins without a fixed slot. On every connect, after
+writing `channels`, the bot reads every slot back; each `join` name goes in
+the slot that already holds it, or else the first slot the radio reports
+empty. A slot that holds something else, or doesn't answer, is never
+written. With no empty slot the channel is skipped and an `error` activity
+says so. `#openbot` is joined by default (a config saved without `join` gets
+it); `[]` joins nothing.
+
 ### Radio
 
 The companion reports the radio it transmits on; the bot shows it as

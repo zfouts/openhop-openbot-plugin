@@ -28,6 +28,7 @@ plugin's page in the openHop web UI.
 
 ## Features
 
+- Joins `#openbot` in a free channel slot (never overwriting one), where OpenBot operators meet; remove it from the list to stay out
 - One-click setup: Connect creates the bot's companion from the plugin page (no keygen, no `config.yaml`, no restart), with Turn off, Rotate key and Remove
 - Custom commands with reply templates ([docs/TEMPLATES.md](docs/TEMPLATES.md)), and aliases
 - Scope commands by channel, region, DM or hop count. The bot never replies on Public.
