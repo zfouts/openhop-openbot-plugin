@@ -45,7 +45,22 @@ def test_the_default_command_lists_channels():
     hear(d, "#test", 3)
     hear(d, "#weather", 1)
     hear(d, "#zzprivate", 2)
-    assert ask(eng, "!channels") == "channels 24h: #test 3, #weather 1, +1 private"
+    assert ask(eng, "!channels") == "channels heard here: #test, #weather"
+
+
+def test_corescope_seeds_the_list_and_marks_what_was_heard_here():
+    import time
+    eng, d = setup()
+    now = time.time()
+    d.set_remote([{"name": "#wardriving", "count": 900, "last": now - 60},
+                  {"name": "#test", "count": 500, "last": now - 600},
+                  {"name": "#old", "count": 9999, "last": now - 2 * 86400}], now)
+    hear(d, "#test")
+    hear(d, "#local")
+    d.suggest("#local", "onair")
+    assert ask(eng, "!channel") == "channels: #wardriving, #test*, #local* (* heard here)"
+    d.hide("#wardriving")
+    assert ask(eng, "!channel") == "channels: #test*, #local* (* heard here)"
 
 
 def test_anyone_can_add():
@@ -103,11 +118,17 @@ class Get:
 
 
 def test_corescope_channel_names():
-    data = {"channels": [{"name": "#wardriving"}, {"name": "Public"}, {"name": "#a b"},
-                         {"hash": "x"}, {"name": "#Houston"}]}
+    data = {"channels": [{"name": "#wardriving", "messageCount": 9,
+                          "lastActivity": "2026-12-11T22:18:40Z"},
+                         {"name": "Public"}, {"name": "#a b"},
+                         {"hash": "x"}, {"name": "#Houston", "messageCount": "x"}]}
     get = Get(200, data)
-    assert CoreScope("https://cs.example", get=get).channel_names() == ["#wardriving", "#Houston"]
+    cs = CoreScope("https://cs.example", get=get)
+    assert cs.channel_names() == ["#wardriving", "#Houston"]
     assert get.url == "https://cs.example/api/channels"
+    rows = cs.channels()
+    assert rows[0] == {"name": "#wardriving", "count": 9, "last": 1797027520.0}
+    assert rows[1] == {"name": "#Houston", "count": 0, "last": None}
 
 
 @pytest.mark.parametrize("status,data", [(200, {"channels": []}), (500, {}), (200, [])])

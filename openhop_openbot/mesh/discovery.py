@@ -82,6 +82,9 @@ class Discovery:
         self._index: Dict[int, Dict[str, Tuple[bytes, str, str]]] = {}
         self._recent: "OrderedDict[str, float]" = OrderedDict()
         self._notices: List[Tuple[str, str, str]] = []
+        self._remote: List[Dict[str, Any]] = []      # CoreScope's channels, set_remote
+        self._remote_at: Optional[float] = None
+        self._hidden = {n.lower() for n in store.chan_hidden_rows()}   # names never confirmed
         for row in store.chan_found_rows():
             secret, b = _key(row["name"])
             self._found[row["name"]] = {**row, "secret": secret, "hash": b,
@@ -259,7 +262,53 @@ class Discovery:
                     f["hidden"] = hidden
                     self.store.chan_found_set(var, hidden=int(hidden))
                     return True
+            if v.lower() in self._hidden or any(r["name"].lower() == v.lower()
+                                                for r in self._remote):
+                if hidden:
+                    self._hidden.add(v.lower())
+                else:
+                    self._hidden.discard(v.lower())
+                self.store.chan_hidden_set(v.lower(), hidden)
+                return True
         return False
+
+    # ----------------------------------------------------------- CoreScope ---
+
+    def set_remote(self, rows: Iterable[Mapping[str, Any]], now: Optional[float] = None) -> None:
+        """CoreScope's channels (``CoreScope.channels``): its view of the whole mesh."""
+        with self._lock:
+            self._remote = [dict(r) for r in rows if valid_name(r.get("name"))]
+            self._remote_at = time.time() if now is None else now
+
+    @property
+    def has_remote(self) -> bool:
+        return self._remote_at is not None
+
+    def on_air_names(self, now: Optional[float] = None) -> List[Tuple[str, bool]]:
+        """What ``!channel`` lists: (name, heard here). CoreScope's channels
+        active in the last 24 h, busiest first, then channels only this radio
+        heard (last 7 days). Never hidden ones, never Public."""
+        now = time.time() if now is None else now
+        rows, _ = self.listing(now)
+        with self._lock:
+            hidden = set(self._hidden) | {n.lower() for n, f in self._found.items()
+                                          if f["hidden"]}
+            remote = sorted((r for r in self._remote
+                             if r.get("last") is not None and now - r["last"] <= 86400),
+                            key=lambda r: -int(r.get("count") or 0))
+        here = {r["name"].lower() for r in rows}
+        out, seen = [], set()
+        for r in remote:
+            low = r["name"].lower()
+            if low not in hidden and low not in seen:
+                seen.add(low)
+                out.append((r["name"], low in here))
+        for r in rows:
+            low = r["name"].lower()
+            if r["name"] != "Public" and low not in seen and low not in hidden:
+                seen.add(low)
+                out.append((r["name"], True))
+        return out
 
     def hide(self, name: Any) -> bool:
         return self._set_hidden(name, True)

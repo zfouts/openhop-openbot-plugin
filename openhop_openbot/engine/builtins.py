@@ -561,13 +561,14 @@ def fn_channels(ctx, arg):
         return "channel discovery is off"
     words = _arg(ctx, arg).split()
     if not words:
-        rows, private = d.listing()
-        if not rows and not private:
+        names = d.on_air_names()
+        if not names:
             return "no channels heard yet"
-        items = ["%s %d" % (r["name"], r["day"]) for r in rows]
-        if private:
-            items.append("+%d private" % private)
-        return "channels 24h: " + ", ".join(items)
+        if not d.has_remote:
+            return "channels heard here: " + ", ".join(n for n, _ in names)
+        mark = any(here for _, here in names)
+        return "channels: " + ", ".join(n + ("*" if here else "") for n, here in names) \
+            + (" (* heard here)" if mark else "")
     verb, name = words[0].lower(), (words[1] if len(words) > 1 else "")
     admin, dry = _channel_admin(ctx), bool(ctx.get("dry_run"))
     if verb == "add":

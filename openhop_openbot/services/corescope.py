@@ -299,10 +299,17 @@ class CoreScope:
         return {"regions": out[:MAX_REGIONS], "partial": partial}
 
     def channel_names(self) -> List[str]:
-        """The hashtag channel names CoreScope has decoded (``GET /api/channels``),
-        for channel discovery. CoreScope answers with an empty list while it
-        is still loading, so an empty answer raises CoreScopeError like a
-        failure does, to be tried again later."""
+        """The hashtag channel names CoreScope has decoded."""
+        return [r["name"] for r in self.channels()]
+
+    def channels(self) -> List[Dict[str, Any]]:
+        """The hashtag channels CoreScope has decoded (``GET /api/channels``):
+        ``[{name, count, last}]``, ``count`` its message count, ``last`` its
+        last activity (epoch seconds, None when unknown). CoreScope answers
+        with an empty list while it is still loading, so an empty answer
+        raises CoreScopeError like a failure does, to be tried again later."""
+        from datetime import datetime
+
         from ..mesh.discovery import valid_name
 
         status, data = self._fetch("/api/channels")
@@ -310,15 +317,22 @@ class CoreScope:
         if status != 200 or not isinstance(rows, list):
             err = data.get("error") if isinstance(data, dict) else None
             raise CoreScopeError("channel list: HTTP %s %s" % (status, err or "unexpected response"))
-        names, seen = [], set()
+        out, seen = [], set()
         for row in rows:
             name = valid_name(row.get("name")) if isinstance(row, dict) else None
-            if name is not None and name not in seen:
-                seen.add(name)
-                names.append(name)
+            if name is None or name in seen:
+                continue
+            seen.add(name)
+            last = None
+            try:
+                last = datetime.fromisoformat(
+                    str(row.get("lastActivity")).replace("Z", "+00:00")).timestamp()
+            except (TypeError, ValueError):
+                pass
+            out.append({"name": name, "count": _count(row.get("messageCount")), "last": last})
         if not rows:
             raise CoreScopeError("channel list: empty (CoreScope may still be loading)")
-        return names
+        return out
 
     def _fetch(self, path: str, timeout: float = TIMEOUT_S) -> Tuple[int, Any]:
         headers = {"User-Agent": self.user_agent, "Accept": "application/json"}

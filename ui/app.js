@@ -1812,7 +1812,7 @@ function tabChannels() {
       h('div', { class: 'row' }, addIn, addBtn)),
     h('div', { class: 'card stack' }, h('h2', { text: 'Discovery settings' }),
       check('Find channels', d, 'enabled'), h('p', { class: 'hint', text: 'Listen for hashtag channels on traffic the radio hears.' }),
-      check('Try the channel names CoreScope knows', d, 'corescope'), h('p', { class: 'hint', text: 'Every 6 hours, from CoreScope\'s channel list (needs CoreScope on).' }),
+      check('Try the channel names CoreScope knows', d, 'corescope'), h('p', { class: 'hint', text: 'Every 30 minutes, from CoreScope\'s channel list (needs CoreScope on). "!channel" also lists the ones CoreScope saw active in the last 24 hours.' }),
       field('Your names to try', chips(d.names, { ph: '#name, then Enter', aria: 'Add a channel name' }), 'Common names (#test, #bot, #weather...) and your regions are always tried, as are #tags people mention in chat.'),
       field('Admins', chips(d.admins, { ph: 'Public key (hex), then Enter', aria: 'Add an admin key', suggest: () => contacts().map((c) => c.pubkey) }),
         'Only these keys can hide a channel on air ("!channel del #name"), and only by DM: anyone can use an admin\'s name on a channel, not their key.' + (d.admins.length ? ' Now: ' + d.admins.map((a) => nameOf(a) || a.slice(0, 12)).join(', ') + '.' : ''))),

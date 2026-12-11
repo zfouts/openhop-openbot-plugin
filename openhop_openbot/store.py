@@ -165,6 +165,10 @@ CREATE TABLE IF NOT EXISTS chan_samples (
     ts      REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chan_samples_hash ON chan_samples (hash);
+-- Names hidden that the radio never confirmed (CoreScope's list).
+CREATE TABLE IF NOT EXISTS chan_hidden (
+    name TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS chan_names (
     name     TEXT PRIMARY KEY,
     source   TEXT NOT NULL,
@@ -674,6 +678,15 @@ class Store:
 
     def chan_sample_count(self) -> int:
         return int(self._q("SELECT count(*) AS n FROM chan_samples")[0]["n"])
+
+    def chan_hidden_rows(self) -> List[str]:
+        return [r["name"] for r in self._q("SELECT name FROM chan_hidden")]
+
+    def chan_hidden_set(self, name: str, hidden: bool) -> None:
+        if hidden:
+            self._x("INSERT OR IGNORE INTO chan_hidden (name) VALUES (?)", (name,))
+        else:
+            self._x("DELETE FROM chan_hidden WHERE name = ?", (name,))
 
     def chan_name_put(self, name: str, source: str, added_by: str, ts: float) -> None:
         self._x("""INSERT INTO chan_names (name, source, added_by, ts) VALUES (?,?,?,?)

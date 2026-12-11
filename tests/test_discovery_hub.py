@@ -83,8 +83,8 @@ async def test_corescope_names(hub):
     class CS:
         base = "https://cs.example"
 
-        def channel_names(self):
-            return ["#fromcs"]
+        def channels(self):
+            return [{"name": "#fromcs", "count": 3, "last": None}]
 
     hub.engine.corescope = CS()
     await heard(hub, "#fromcs")

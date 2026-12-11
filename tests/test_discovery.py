@@ -235,3 +235,20 @@ def test_summary_includes_slots_and_hidden():
     d.hide("#houston")
     got = {(c["name"], c["source"], c["hidden"]) for c in d.summary(NOW)["channels"]}
     assert got == {("#bot", "slot", False), ("#houston", "onair", True)}
+
+
+def test_hiding_a_name_only_corescope_knows():
+    d = make()
+    d.set_remote([{"name": "#spam", "count": 5, "last": NOW}], NOW)
+    assert [n for n, _ in d.on_air_names(NOW)] == ["#spam"]
+    assert d.hide("#spam")
+    assert d.on_air_names(NOW) == []
+    assert d.show("#spam") and d.on_air_names(NOW) == [("#spam", False)]
+
+
+def test_on_air_names_leave_out_public():
+    d = make()
+    secret = os.urandom(16)
+    d.set_known({}, public=secret)
+    hear(d, "Public", secret=secret)
+    assert d.on_air_names(NOW) == []

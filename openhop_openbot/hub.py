@@ -104,8 +104,8 @@ CS_REGIONS_RETRY_S = 15 * 60
 CS_REGIONS_TICK_S = 60.0
 CS_REGIONS_MAX = 200
 # CoreScope's channel names, for channel discovery (mesh/discovery.py).
-CS_NAMES_EVERY_S = 6 * 3600
-CS_NAMES_RETRY_S = 15 * 60
+CS_NAMES_EVERY_S = 30 * 60     # also what !channel lists: CoreScope's last 24 h
+CS_NAMES_RETRY_S = 10 * 60
 # Why a channel was a candidate, for the new-channel notification.
 CHANNEL_SOURCES = {"chat": "seen in chat", "corescope": "from CoreScope",
                    "operator": "your list", "builtin": "a common name",
@@ -942,12 +942,14 @@ class Hub:
             return None
         self.cs_names["attempt_at"] = now
         try:
-            names = await asyncio.to_thread(cs.channel_names)
+            rows = await asyncio.to_thread(cs.channels)
         except Exception as exc:
             self.cs_names.update(error=str(exc) or type(exc).__name__)
             logger.warning("CoreScope channel names failed: %s", exc)
             self._dirty.set()
             raise ValueError("CoreScope channel names failed: %s" % exc) from exc
+        names = [r["name"] for r in rows]
+        self.discovery.set_remote(rows, now)
         listed = await asyncio.to_thread(self.discovery.suggest_many, names, "corescope")
         self.cs_names.update(fetched_at=now, error=None, names=len(names))
         logger.info("CoreScope knows %d channel names; %d newly listed", len(names), listed)
