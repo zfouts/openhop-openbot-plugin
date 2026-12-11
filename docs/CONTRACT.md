@@ -100,6 +100,47 @@ repeats any trigger or earlier alias is dropped and reported in
 `config_problems`; triggers always win over aliases. Everything after the
 matched trigger or alias is `{args}`.
 
+`yield` (`true`, `false`, or `null`/absent for the default) makes a channel
+reply stand down for another bot; see Sending below. The default is `false`
+for `path`, `ping`, `mpath`, `me`, `region`, `about` and `stats`, whose
+answers depend on this bot's location or its own counts, and `true` for
+every other id, custom commands included. Anything else is reported in
+`config_problems` and treated as the default.
+
+### Sending
+
+Every frame goes through one queue, with these limits:
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `limits.tx_gap_s` | `2.5` | | Gap between transmissions |
+| `limits.tx_max_per_min` | `8` | | Transmissions per minute |
+| `limits.tx_airtime_s_per_hour` | `36` | 1-3600 | Seconds on air in any hour (36 = 1% duty cycle) |
+| `limits.quiet_s` | `2` | 0-30 | Silence needed before sending; `0` turns it off |
+| `limits.quiet_max_s` | `15` | 0-60 | Longest a frame waits for silence before it goes anyway |
+| `limits.yield_hop_s` | `2` | 0-30 | Extra wait per hop for replies that yield |
+| `limits.yield_jitter_s` | `2` | 0-30 | Random extra wait (0 to this) for replies that yield |
+
+**Airtime budget.** Every frame the bot sends counts: replies, follow-ups,
+unscoped replies, announcements, notifications and adverts. Frames sent with
+the radio settings unknown count 1 s each. The last hour is read back from
+`tx_log` at start, so a restart doesn't reset it. A frame that would go over
+is dropped (`tx_log` outcome `dropped`), never sent late; the first such drop
+in an hour sends a `problems` notification, if it fits the budget.
+
+**Quiet air.** A frame waits until the radio has heard nothing (apart from
+the bot's own frames relayed back) for `quiet_s`, but no more than
+`quiet_max_s`.
+
+**Yielding.** A channel reply from a command with `yield` on waits
+`min(hops, 6) * yield_hop_s` plus a random `0..yield_jitter_s` (unknown hops
+count as 6), so the bot nearest the requester answers first. If, before it
+goes out, any other node posts a message containing `@[<requester>]` on the
+same channel, the reply (all its parts) is dropped. The usage table records
+it as `skipped` with reason `yielded`, and the activity log as a `skip`.
+DMs, follow-ups, unscoped replies, announcements and notifications never
+yield.
+
 ### Per-sender limits
 
 A request that passes scope must also pass, in order:
@@ -399,6 +440,8 @@ comes back as the action's error.
              "available": false, "checked_at": 1731170000, "error": null},
   "contacts": [{"name": "zach", "pubkey": "<64 hex>"}],
   "notify": {"sent": 3, "dropped": 0},
+  "tx": {"airtime_hour_s": 4.2, "budget_s": 36, "yielded": 1, "capped": 0,
+         "quiet_waits": 7},
   "mailbox": {"processed": ["c-..."], "results": {"c-...": {"ok": true}}}
 }
 ```
@@ -416,7 +459,10 @@ reply), `ban` (an automatic ban began or was lifted), `notify` (an operator
 notification was queued), `announce`, `tx`, `error`. `contacts` is the
 companion's contact list (up to 300), for picking notification admins.
 `update` is the bot's own release check; `notify` counts notifications sent
-and dropped by the hourly cap since start. `activity` holds the newest 100 entries, newest last.
+and dropped by the hourly cap since start. `tx.airtime_hour_s` is airtime
+used in the last hour; `yielded`, `capped` and `quiet_waits` count replies
+left to another bot, frames dropped at the airtime budget and frames that
+waited for quiet air since start. `activity` holds the newest 100 entries, newest last.
 `roster.recent` holds up to 50 nodes, newest first.
 
 ## Updates (openHop's API, not the bot)

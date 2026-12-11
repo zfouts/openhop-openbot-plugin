@@ -10,6 +10,8 @@ const API_SETTINGS = '/api/plugins/settings';
 const API_RUNTIME = '/api/plugins/runtime';
 const API_UPDATES = '/api/plugins/updates';
 const API_UPDATE = '/api/plugins/update';
+// Command ids whose answer depends on this bot, so they don't yield by default (mesh/etiquette.py OWN_VIEW).
+const OWN_VIEW = new Set(['path', 'ping', 'mpath', 'me', 'region', 'about', 'stats']);
 const REPO = 'zfouts/openhop-openbot-plugin';
 const RECHECK_S = 6 * 3600;
 
@@ -19,7 +21,7 @@ const DEFAULTS = {
   node: { name: '', latitude: null, longitude: null, timezone: 'America/Chicago', units: 'imperial', path_hash_bytes: 2, preamble_symbols: 16 },
   channels: [], regions: [],
   scope: { channels: [], regions: [], allow_dm: true, protected_channels: ['Public'], max_hops: null },
-  limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true },
+  limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true, quiet_s: 2, quiet_max_s: 15, yield_hop_s: 2, yield_jitter_s: 2, tx_airtime_s_per_hour: 36 },
   bans: [], auto_ban: { enabled: false, strikes: 5, window_s: 600, ban_h: 24 }, nudges: [],
   commands: [], announcements: [],
   weather: { units: 'auto', default_country: 'us', contact: '' },
@@ -257,6 +259,9 @@ function validate() {
   num(c.node.path_hash_bytes, 'path_hash_bytes', 1, 3);
   opt(c.node.preamble_symbols, 'Preamble', 4, 64, true);
   num(c.limits.tx_gap_s, 'tx_gap_s', 0); num(c.limits.tx_max_per_min, 'tx_max_per_min', 0); num(c.limits.user_cooldown_s, 'user_cooldown_s', 0);
+  opt(c.limits.quiet_s, 'Quiet air', 0, 30); opt(c.limits.quiet_max_s, 'Longest wait for quiet air', 0, 60);
+  opt(c.limits.yield_hop_s, 'Wait per hop', 0, 30); opt(c.limits.yield_jitter_s, 'Random extra wait', 0, 30);
+  opt(c.limits.tx_airtime_s_per_hour, 'Airtime per hour', 1, 3600);
   opt(c.limits.user_max_requests, 'Most answered commands per sender', 0, 1000, true); opt(c.limits.user_window_s, 'Per-sender window', 10, 86400);
   c.bans.forEach((b, i) => { if (!String(b.pattern || '')) e.push('Ban ' + (i + 1) + ': pattern is required (an empty one would match everyone)'); });
   opt(c.auto_ban.strikes, 'Refusals before an automatic ban', 1, 1000, true); opt(c.auto_ban.window_s, 'Automatic ban window', 10, 86400); opt(c.auto_ban.ban_h, 'Automatic ban length', 0.1, 8760);
@@ -676,6 +681,7 @@ function tabStatus() {
           h('p', {}, pill(cfg.corescope.enabled ? 'on' : 'off', cfg.corescope.enabled ? true : undefined)),
           h('p', { class: 'hint', text: cfg.corescope.enabled ? (cfg.corescope.base_url || 'No base URL set.') + ' · links via ' + shortenerLabel(cfg.corescope) + (hasMpath() ? ' · !mpath on' : '') + (cfg.corescope.regions !== false ? ' · region list on' : ' · region list off') : '!path replies with hop hashes only; !mpath is silent; no CoreScope region list.' }))),
       updBox,
+      airtimeCard(rt && rt.tx),
       h('div', { class: 'card' }, h('h3', { text: 'Counters' }),
         h('div', { class: 'counters' }, Object.entries(c).map(([k, v]) => h('div', { class: 'counter' }, h('b', { text: String(v) }), h('span', { text: k }))))),
       h('div', { class: 'grid wide' },
@@ -759,6 +765,9 @@ function tabCommands() {
     const dm = sel(m, 'dm', [['', 'Inherit (' + (cfg.scope.allow_dm ? 'yes' : 'no') + ')'], ['true', 'Yes, answer DMs'], ['false', 'No, ignore DMs']],
       { map: (v) => (v === '' ? null : v === 'true') });
     dm.value = m.dm == null ? '' : String(m.dm);
+    const yl = sel(m, 'yield', [['', 'Default (' + (OWN_VIEW.has(m.id) ? 'no' : 'yes') + ')'], ['true', 'Yes, stand down'], ['false', 'No, always answer']],
+      { map: (v) => (v === '' ? null : v === 'true') });
+    yl.value = m.yield == null ? '' : String(m.yield);
     const mv = (delta) => () => { const j = i + delta; if (j < 0 || j >= cfg.commands.length) return; [cfg.commands[i], cfg.commands[j]] = [cfg.commands[j], cfg.commands[i]]; openCmds.add(m); changed(); renderList(); };
     d.append(h('div', { class: 'body stack' },
       h('div', { class: 'grid' },
@@ -773,7 +782,8 @@ function tabCommands() {
       h('div', { class: 'grid' },
         h('div', { class: 'field' }, h('span', { class: 'lbl', text: 'Channels' }), chips(m.channels, { suggest: channelNames, inherit: inheritChannels, aria: 'Add channel', ph: 'Channel name' })),
         h('div', { class: 'field' }, h('span', { class: 'lbl', text: 'Regions (* = unscoped)' }), chips(m.regions, { suggest: () => ['*', ...regionNames()], inherit: inheritRegions, aria: 'Add region', ph: '#region or *' })),
-        field('Direct messages', dm)),
+        field('Direct messages', dm),
+        field('Yield to other bots', yl, 'Skip the reply when another node answers @[sender] first. Replies that yield wait a little per hop, so the nearest bot answers.')),
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'sm', text: 'Move up', disabled: i === 0, onclick: mv(-1) }),
         h('button', { type: 'button', class: 'sm', text: 'Move down', disabled: i === cfg.commands.length - 1, onclick: mv(1) }),
@@ -1815,7 +1825,12 @@ function tabAdvanced() {
         field('Log level', sel(cfg, 'log_level', ['DEBUG', 'INFO', 'WARNING', 'ERROR'].map((x) => [x, x]))))),
     h('div', { class: 'card stack' }, h('h2', { text: 'Limits' }),
       h('div', { class: 'grid' },
-        field('Gap between transmissions (s)', numIn(cfg.limits, 'tx_gap_s', { min: 0 })), field('Max transmissions per minute', numIn(cfg.limits, 'tx_max_per_min', { min: 0, step: 1 }))),
+        field('Gap between transmissions (s)', numIn(cfg.limits, 'tx_gap_s', { min: 0 })), field('Max transmissions per minute', numIn(cfg.limits, 'tx_max_per_min', { min: 0, step: 1 })),
+        field('Airtime per hour (s)', numIn(cfg.limits, 'tx_airtime_s_per_hour', { min: 1, max: 3600 }), '36 = a 1% duty cycle. Counts everything the bot sends, kept across restarts. A frame that would go over is dropped.'),
+        field('Quiet air (s)', numIn(cfg.limits, 'quiet_s', { min: 0, max: 30 }), 'Wait until nothing has been heard for this long before sending. 0 turns it off.'),
+        field('Longest wait for quiet air (s)', numIn(cfg.limits, 'quiet_max_s', { min: 0, max: 60 }), 'Then send anyway, so a busy mesh can\'t silence the bot.'),
+        field('Yield: wait per hop (s)', numIn(cfg.limits, 'yield_hop_s', { min: 0, max: 30 }), 'For replies that yield to other bots (see each command). Up to 6 hops.'),
+        field('Yield: random extra wait (s)', numIn(cfg.limits, 'yield_jitter_s', { min: 0, max: 30 }))),
       h('p', { class: 'hint', text: 'Per-sender limits are on the Moderation tab.' })),
     h('div', { class: 'card stack' }, h('h2', { text: 'Raw JSON' }),
       h('p', { class: 'hint', text: 'The whole configuration, including keys this console does not know about. Applying replaces the form state; nothing is saved until you press Save.' }),
@@ -1825,6 +1840,17 @@ function tabAdvanced() {
           catch (e) { toast('Not applied: ' + e.message, true); }
         } }),
         h('button', { type: 'button', text: 'Reset from form', onclick: load }), status))) };
+}
+
+function airtimeCard(tx) {
+  if (!tx) return null;
+  const used = Number(tx.airtime_hour_s) || 0, budget = Number(tx.budget_s) || 0;
+  const pctUsed = budget ? Math.min(100, Math.round((used / budget) * 100)) : 0;
+  return h('div', { class: 'card' }, h('h3', { text: 'Airtime, last hour' }),
+    h('div', { class: 'bar' }, h('span', { class: 'mono', text: used.toFixed(1) + ' / ' + budget + ' s' }),
+      h('i', { style: 'width:' + pctUsed + '%' }), h('span', { text: pctUsed + '%' })),
+    h('p', { class: 'hint', text: (tx.yielded || 0) + ' replies left to another bot, ' + (tx.capped || 0) + ' dropped at the cap, '
+      + (tx.quiet_waits || 0) + ' waited for quiet air (since the bot started).' }));
 }
 
 // ---------------------------------------------------------------- shell
