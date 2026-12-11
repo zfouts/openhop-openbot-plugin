@@ -165,6 +165,10 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     from .mesh.etiquette import LIMITS
     for key, (default, lo, hi) in LIMITS.items():
         _number(cfg["limits"], key, default, lo, hi, "limits." + key, problems)
+    from .engine import parts
+    for key, (default, lo, hi) in parts.LIMITS.items():
+        _number(cfg["limits"], key, default, lo, hi, "limits." + key, problems,
+                integer=key in parts.INTEGER)
 
     hb = (cfg.get("node") or {}).get("path_hash_bytes")
     if hb not in (None, 1, 2, 3):

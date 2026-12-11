@@ -58,7 +58,10 @@
         "quiet_max_s": 15,
         "yield_hop_s": 2,
         "yield_jitter_s": 2,
-        "tx_airtime_s_per_hour": 36
+        "tx_airtime_s_per_hour": 36,
+        "max_packet_bytes": 99,
+        "max_parts": 4,
+        "part_gap_s": 10
       },
       "bans": [],
       "auto_ban": {
