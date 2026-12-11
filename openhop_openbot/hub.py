@@ -1481,7 +1481,7 @@ class Hub:
             self._write_runtime()
             self.notify("update", "OpenBot %s installed automatically (SHA-256 verified); "
                         "restarting." % version)
-            await asyncio.to_thread(pm.call, "restart", id=PLUGIN_ID)
+            await asyncio.to_thread(pm.call, "restart", plugin_id=PLUGIN_ID)
         except (UpdateError, OSError) as exc:
             st.update(state="failed", error=str(exc), at=time.time())
             logger.error("automatic update to %s failed: %s", version, exc)

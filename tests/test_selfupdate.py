@@ -142,10 +142,10 @@ def test_install_waits_for_completion_then_restart(short_dir):
     ])
     pm = PluginManager(sock)
     assert pm.call("install", wheel_path="/x.whl") == {"version": "2.0.0"}
-    assert pm.call("restart", id="openhop.openbot") == {"state": "RUNNING"}
+    assert pm.call("restart", plugin_id="openhop.openbot") == {"state": "RUNNING"}
     t.join(2)
     assert seen[0]["op"] == "install" and seen[0]["wheel_path"] == "/x.whl"
-    assert seen[0]["completion_protocol"] == 1 and seen[1]["id"] == "openhop.openbot"
+    assert seen[0]["completion_protocol"] == 1 and seen[1]["plugin_id"] == "openhop.openbot"
 
 
 def test_manager_errors_raise(short_dir):

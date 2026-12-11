@@ -52,7 +52,7 @@ async def test_auto_installs_then_restarts(setup):
     await h._auto_update(LATEST)
     assert [c[0] for c in pm.calls] == ["install", "restart"]
     assert pm.calls[0][1]["wheel_path"].endswith("openhop_openbot_plugin-99.0.0-py3-none-any.whl")
-    assert pm.calls[1][1] == {"id": "openhop.openbot"}
+    assert pm.calls[1][1] == {"plugin_id": "openhop.openbot"}
     assert h.update_info["auto_state"]["state"] == "restarting"
 
 
