@@ -63,6 +63,14 @@ def test_corescope_seeds_the_list_and_marks_what_was_heard_here():
     assert ask(eng, "!channel") == "channels: #test*, #local* (* heard here)"
 
 
+def test_only_the_top_five_go_on_air():
+    import time
+    eng, d = setup()
+    now = time.time()
+    d.set_remote([{"name": "#c%d" % i, "count": 100 - i, "last": now} for i in range(9)], now)
+    assert ask(eng, "!channel") == "channels: #c0, #c1, #c2, #c3, #c4"
+
+
 def test_anyone_can_add():
     eng, d = setup()
     hear(d, "#houston", 2)

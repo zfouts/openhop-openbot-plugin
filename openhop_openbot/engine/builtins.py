@@ -553,6 +553,9 @@ def _channel_admin(ctx) -> bool:
     return any(str(a).lower().startswith(prefix) for a in admins)
 
 
+CHANNELS_ON_AIR = 5             # the busiest; the page lists them all
+
+
 def fn_channels(ctx, arg):
     """`!channel`: hashtag channels heard nearby. `!channel add #name` (anyone)
     and `!channel del #name` (admins, by DM). See mesh/discovery.py."""
@@ -561,7 +564,7 @@ def fn_channels(ctx, arg):
         return "channel discovery is off"
     words = _arg(ctx, arg).split()
     if not words:
-        names = d.on_air_names()
+        names = d.on_air_names()[:CHANNELS_ON_AIR]
         if not names:
             return "no channels heard yet"
         if not d.has_remote:

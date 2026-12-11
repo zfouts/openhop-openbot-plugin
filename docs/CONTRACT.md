@@ -317,7 +317,7 @@ reply `{channels}`, which does not yield):
 
 | Message | Reply |
 |---|---|
-| `!channel` | `channels: #wardriving, #test*, #houston, #lhtx-test* (* heard here)`: CoreScope's channels active in the last 24 hours (busiest first by its message count), then channels only this radio heard in the last 7 days; `*` marks the ones this radio heard. Never hidden channels or Public. Without CoreScope's list: `channels heard here: #test, #weather`. Nothing at all: `no channels heard yet` |
+| `!channel` | `channels: #wardriving, #test*, #houston, #lhtx-test* (* heard here)`: the top 5 of CoreScope's channels active in the last 24 hours (busiest first by its message count), then channels only this radio heard in the last 7 days; `*` marks the ones this radio heard. Never hidden channels or Public. Without CoreScope's list: `channels heard here: #test, #weather`. Nothing at all: `no channels heard yet` |
 | `!channel add #name` (anyone) | `#name: listed, 14 heard` / `already listed` / `not heard yet, will list it when I do` / `not a channel name`; an admin adding a hidden channel gets `shown` |
 | `!channel del #name` | In a DM from an admin: `#name: hidden` (not listed, not announced; works for names only CoreScope knows too) or `not listed`; otherwise `admins only, by DM` |
 
