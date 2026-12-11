@@ -1361,10 +1361,20 @@ class Hub:
         if isinstance(token, int) or (isinstance(token, str) and token.strip().isdigit()):
             idx = int(token)
             return idx if idx in self.slots or idx == 0 else None
-        want = chan_norm(token)
-        for idx, slot in self.slots.items():
-            if chan_norm(slot["name"]) == want:
-                return idx
+        # The '#' matters: '#openbot' (hashtag key) and 'openbot' (a private
+        # key) are different channels, and sending a private notice to the
+        # public one leaks it. Exact name first, then without case, then the
+        # loose match ('bot' for '#bot') only when it is unambiguous.
+        tok = str(token or "").strip()
+        names = sorted((idx, str(slot.get("name") or "").strip())
+                       for idx, slot in self.slots.items())
+        for same in (lambda n: n == tok, lambda n: n.lower() == tok.lower(),
+                     lambda n: chan_norm(n) == chan_norm(tok)):
+            hits = [idx for idx, n in names if same(n)]
+            if len(hits) == 1:
+                return hits[0]
+            if hits:
+                return None             # several fit: never guess
         return None
 
     def scope_for(self, region: str) -> Optional[bytes]:

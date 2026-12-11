@@ -433,3 +433,26 @@ async def test_follow_ups_are_capped(hub, monkeypatch):
     assert "follow-up dropped" in hub.activity[-1]["detail"]
     hub.stop()
     await asyncio.gather(*list(hub._follow_ups))
+
+
+@pytest.mark.parametrize("token,want", [
+    ("openbot", 5),          # the private channel, not the hashtag one
+    ("#openbot", 4),
+    ("OpenBot", 5),          # case doesn't matter, the '#' does
+    ("bot", 1),              # loose match, only one slot fits
+    ("#Bot", 1),
+    ("4", 4),
+    ("nope", None),
+])
+def test_resolve_channel_never_mixes_up_hashtag_and_private(hub, token, want):
+    hub.slots = {1: {"name": "#bot", "ok": True}, 4: {"name": "#openbot", "ok": True},
+                 5: {"name": "openbot", "ok": True}}
+    assert hub.resolve_channel(token) == want
+
+
+def test_resolve_channel_refuses_to_guess(hub):
+    # '#Ops' and '#ops' are different channels (the key depends on case)
+    hub.slots = {4: {"name": "#Ops", "ok": True}, 5: {"name": "#ops", "ok": True}}
+    assert hub.resolve_channel("#ops") == 5            # exact wins
+    assert hub.resolve_channel("#OPS") is None          # two fit: no guess
+    assert hub.resolve_channel("ops") is None
