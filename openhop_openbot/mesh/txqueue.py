@@ -19,14 +19,14 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Deque, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Tuple
 
 from .etiquette import SEND, Verdict
 
 logger = logging.getLogger("openbot.tx")
 
 EXTRA_GAP_S = 5.0
-MAX_DEPTH = 12
+MAX_DEPTH = 24
 MAX_AGE_S = 60.0
 
 
@@ -44,6 +44,9 @@ class TxJob:
     asked_at: Optional[float] = None       # monotonic; when the request was heard (default queued_at)
     quiet_since: Optional[float] = None    # monotonic; first wait for quiet air
     usage: Optional[Dict[str, Any]] = None  # usage row recorded once the job's fate is known
+    group: Optional[int] = None            # parts of one text share a group (engine/parts.py)
+    part: Optional[Tuple[int, int]] = None  # (n, N)
+    group_rest: Tuple[str, ...] = ()       # part 1 only: the later parts, for the airtime budget
 
     def __post_init__(self) -> None:
         if self.asked_at is None:
@@ -82,6 +85,19 @@ class TxQueue:
         self._wake.set()
         return True
 
+    def find(self, pred: Callable[[TxJob], bool]) -> List[TxJob]:
+        return [j for j in self._jobs if pred(j)]
+
+    def cancel(self, pred: Callable[[TxJob], bool], why: str = "cancelled") -> int:
+        """Drop every queued job ``pred`` matches, reporting each; how many."""
+        gone = self.find(pred)
+        for job in gone:
+            self._jobs.remove(job)
+        for job in gone:
+            self.dropped += 1
+            self._report(job, False, why)
+        return len(gone)
+
     def _report(self, job: TxJob, ok: bool, why: str) -> None:
         if self.on_result:
             with contextlib.suppress(Exception):
@@ -89,7 +105,8 @@ class TxQueue:
 
     def _next_ready(self, now: float) -> Optional[TxJob]:
         for job in list(self._jobs):
-            if now - job.queued_at > MAX_AGE_S:
+            # a later part of a long reply is due late on purpose
+            if now - max(job.queued_at, job.not_before) > MAX_AGE_S:
                 self._jobs.remove(job)
                 self.dropped += 1
                 self._report(job, False, "stale")

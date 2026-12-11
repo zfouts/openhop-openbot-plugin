@@ -78,3 +78,32 @@ def test_job_defaults():
     job = TxJob(text="hi")
     assert job.yield_to is None and job.usage is None and job.quiet_since is None
     assert job.asked_at == job.queued_at
+
+
+def test_cancel_removes_and_reports_matching_jobs():
+    results = []
+    q = TxQueue(lambda job: None, on_result=lambda job, ok, why: results.append((job.text, ok, why)))
+    for t, g in (("a", 1), ("b", 1), ("c", 2)):
+        q.put(TxJob(text=t, group=g))
+    assert q.cancel(lambda j: j.group == 1) == 2
+    assert [j.text for j in q._jobs] == ["c"]
+    assert results == [("a", False, "cancelled"), ("b", False, "cancelled")]
+    assert q.find(lambda j: j.group == 2)[0].text == "c"
+
+
+def test_staleness_counts_from_not_before():
+    import time
+    results = []
+    q = TxQueue(lambda job: None, on_result=lambda job, ok, why: results.append(why))
+    now = time.monotonic()
+    late = TxJob(text="late", queued_at=now - 70, not_before=now - 5)
+    old = TxJob(text="old", queued_at=now - 70, not_before=now - 65)
+    q.put(late)
+    q.put(old)
+    assert q._next_ready(now) is late
+    assert results == ["stale"]
+
+
+def test_group_defaults():
+    job = TxJob(text="hi")
+    assert job.group is None and job.part is None and job.group_rest == ()
