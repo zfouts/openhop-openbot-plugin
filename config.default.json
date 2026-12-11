@@ -38,7 +38,12 @@
     "user_cooldown_s": 5,
     "user_max_requests": 8,
     "user_window_s": 600,
-    "reply_in_request_region": true
+    "reply_in_request_region": true,
+    "quiet_s": 2,
+    "quiet_max_s": 15,
+    "yield_hop_s": 2,
+    "yield_jitter_s": 2,
+    "tx_airtime_s_per_hour": 36
   },
   "bans": [],
   "auto_ban": {

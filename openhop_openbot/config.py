@@ -124,9 +124,14 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
         except (TypeError, ValueError):
             problems.append(f"command {cid}: bad cooldown_s")
             cooldown = 10.0
+        y = c.get("yield")
+        if y is not None and not isinstance(y, bool):
+            problems.append(f"command {cid}: yield must be true, false or null (got {y!r}); "
+                            "using the default")
+            y = None
         seen_ids.add(cid)
         seen_trig.add(trig.lower())
-        cmds.append({**c, "id": cid, "trigger": trig, "cooldown_s": cooldown})
+        cmds.append({**c, "id": cid, "trigger": trig, "cooldown_s": cooldown, "yield": y})
     # Aliases second, so an alias can never take a later command's trigger.
     for c in cmds:
         aliases = []
@@ -156,6 +161,10 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
 
     _validate_moderation(cfg, problems)
     _validate_notify(cfg, problems)
+
+    from .mesh.etiquette import LIMITS
+    for key, (default, lo, hi) in LIMITS.items():
+        _number(cfg["limits"], key, default, lo, hi, "limits." + key, problems)
 
     hb = (cfg.get("node") or {}).get("path_hash_bytes")
     if hb not in (None, 1, 2, 3):
