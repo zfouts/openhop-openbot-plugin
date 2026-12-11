@@ -31,6 +31,7 @@ plugin's page in the openHop web UI.
 - A region table that pulls the regions CoreScope knows and marks the ones this radio has verified on air
 - Per-sender limits that follow the sender across channels, plus airtime limits
 - Polite on air: waits for a quiet channel, keeps an hourly airtime budget that survives restarts, and lets the nearest bot answer when several hear the same request
+- Small packets: long replies go out as numbered parts of at most 99 bytes per packet, spaced apart, and anyone who missed one can send `2/3` to get it again
 - Bans by regular expression, and optional automatic bans for senders who keep hitting the limits
 - Channel traffic by region: how much of each channel's traffic has no region
 - Optional, rate-limited replies telling senders their message had no region

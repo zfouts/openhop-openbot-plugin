@@ -21,7 +21,7 @@ const DEFAULTS = {
   node: { name: '', latitude: null, longitude: null, timezone: 'America/Chicago', units: 'imperial', path_hash_bytes: 2, preamble_symbols: 16 },
   channels: [], regions: [],
   scope: { channels: [], regions: [], allow_dm: true, protected_channels: ['Public'], max_hops: null },
-  limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true, quiet_s: 2, quiet_max_s: 15, yield_hop_s: 2, yield_jitter_s: 2, tx_airtime_s_per_hour: 36 },
+  limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true, quiet_s: 2, quiet_max_s: 15, yield_hop_s: 2, yield_jitter_s: 2, tx_airtime_s_per_hour: 36, max_packet_bytes: 99, max_parts: 4, part_gap_s: 10 },
   bans: [], auto_ban: { enabled: false, strikes: 5, window_s: 600, ban_h: 24 }, nudges: [],
   commands: [], announcements: [],
   weather: { units: 'auto', default_country: 'us', contact: '' },
@@ -262,6 +262,8 @@ function validate() {
   opt(c.limits.quiet_s, 'Quiet air', 0, 30); opt(c.limits.quiet_max_s, 'Longest wait for quiet air', 0, 60);
   opt(c.limits.yield_hop_s, 'Wait per hop', 0, 30); opt(c.limits.yield_jitter_s, 'Random extra wait', 0, 30);
   opt(c.limits.tx_airtime_s_per_hour, 'Airtime per hour', 1, 3600);
+  opt(c.limits.max_packet_bytes, 'Largest packet', 64, 255, true); opt(c.limits.max_parts, 'Most parts per message', 1, 8, true);
+  opt(c.limits.part_gap_s, 'Gap between parts', 0, 60);
   opt(c.limits.user_max_requests, 'Most answered commands per sender', 0, 1000, true); opt(c.limits.user_window_s, 'Per-sender window', 10, 86400);
   c.bans.forEach((b, i) => { if (!String(b.pattern || '')) e.push('Ban ' + (i + 1) + ': pattern is required (an empty one would match everyone)'); });
   opt(c.auto_ban.strikes, 'Refusals before an automatic ban', 1, 1000, true); opt(c.auto_ban.window_s, 'Automatic ban window', 10, 86400); opt(c.auto_ban.ban_h, 'Automatic ban length', 0.1, 8760);
@@ -845,7 +847,8 @@ function tabCommands() {
       tres.replaceChildren(h('div', { class: 'result' },
         h('p', {}, h('b', { text: res.matched ? 'Matched: ' + res.matched : 'No command matched' }), res.reason ? ' (' + res.reason + ')' : ''),
         res.reply ? h('p', { class: 'mono', text: res.reply }) : null,
-        res.reply ? h('span', { class: 'counter-bytes', text: bytes(res.reply) + ' bytes' }) : null,
+        res.reply ? h('span', { class: 'counter-bytes', text: bytes(res.reply) + ' bytes' + ((res.parts || []).length > 1 ? ', sent as ' + res.parts.length + ' parts:' : '') }) : null,
+        (res.parts || []).length > 1 ? h('ol', { class: 'mono' }, res.parts.map((p) => h('li', { text: p }))) : null,
         res.nudge ? h('p', {}, h('b', { text: 'Unscoped reply: ' }), h('span', { class: 'mono', text: res.nudge }), h('span', { class: 'muted', text: '  (sent only when the message is heard as a plain, unscoped flood)' })) : null));
     } else tres.replaceChildren(resultNode(r));
   } });
@@ -1830,7 +1833,10 @@ function tabAdvanced() {
         field('Quiet air (s)', numIn(cfg.limits, 'quiet_s', { min: 0, max: 30 }), 'Wait until nothing has been heard for this long before sending. 0 turns it off.'),
         field('Longest wait for quiet air (s)', numIn(cfg.limits, 'quiet_max_s', { min: 0, max: 60 }), 'Then send anyway, so a busy mesh can\'t silence the bot.'),
         field('Yield: wait per hop (s)', numIn(cfg.limits, 'yield_hop_s', { min: 0, max: 30 }), 'For replies that yield to other bots (see each command). Up to 6 hops.'),
-        field('Yield: random extra wait (s)', numIn(cfg.limits, 'yield_jitter_s', { min: 0, max: 30 }))),
+        field('Yield: random extra wait (s)', numIn(cfg.limits, 'yield_jitter_s', { min: 0, max: 30 })),
+        field('Largest packet (bytes)', numIn(cfg.limits, 'max_packet_bytes', { min: 64, max: 255, step: 1 }), 'Longer messages go out as numbered parts (1/3, 2/3, ...). Small packets get through a busy mesh far more often; 99 is a good size.'),
+        field('Most parts per message', numIn(cfg.limits, 'max_parts', { min: 1, max: 8, step: 1 }), 'Anything longer is cut and ends with \u2026. A requester can send "2/3" to get part 2 again.'),
+        field('Gap between parts (s)', numIn(cfg.limits, 'part_gap_s', { min: 0, max: 60 }), 'Plus quiet air. Too short and a part collides with repeaters still relaying the one before.')),
       h('p', { class: 'hint', text: 'Per-sender limits are on the Moderation tab.' })),
     h('div', { class: 'card stack' }, h('h2', { text: 'Raw JSON' }),
       h('p', { class: 'hint', text: 'The whole configuration, including keys this console does not know about. Applying replaces the form state; nothing is saved until you press Save.' }),

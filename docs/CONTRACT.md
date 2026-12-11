@@ -120,6 +120,26 @@ Every frame goes through one queue, with these limits:
 | `limits.quiet_max_s` | `15` | 0-60 | Longest a frame waits for silence before it goes anyway |
 | `limits.yield_hop_s` | `2` | 0-30 | Extra wait per hop for replies that yield |
 | `limits.yield_jitter_s` | `2` | 0-30 | Random extra wait (0 to this) for replies that yield |
+| `limits.max_packet_bytes` | `99` | 64-255 | Largest packet the bot sends; longer texts go out in parts |
+| `limits.max_parts` | `4` | 1-8 | Most parts per text; anything longer is cut and ends with `…` |
+| `limits.part_gap_s` | `10` | 0-60 | Wait between parts (quiet air comes on top) |
+
+**Parts.** Every text the bot sends (replies and their extras, follow-ups,
+unscoped replies, announcements, notifications) whose whole packet would be
+larger than `max_packet_bytes` (node name, scope bytes and encryption padding
+included; a channel reply counts as scoped unless it is forced unscoped) goes
+out as numbered parts: `1/3 ...`, `2/3 ...`. A leading `@[name]` stays at the
+start of part 1 (`@[bob] 1/3 ...`). Parts break after `, ` `; ` ` | ` or `>`,
+else at a space. Part *n* is due `(n-1) * part_gap_s` after part 1. Part 1 is
+checked against the airtime budget for all the parts; if any part is not sent
+the rest are dropped (`tx_log` outcome `dropped`), and once part 1 is sent the
+rest no longer yield. Built-ins such as `{help}` and `{path}` fill all the
+parts instead of one frame (`!path` keeps every hop when it fits).
+
+**Resend.** For 10 minutes after a reply or follow-up went out in parts, its
+requester can send exactly `n/N` or `n of N` (same channel, or a DM for a DM
+reply) to get part *n* again. Each part is resent at most once a minute;
+banned senders get nothing. Anything else is ordinary chat.
 
 **Airtime budget.** Every frame the bot sends counts: replies, follow-ups,
 unscoped replies, announcements, notifications and adverts. Frames sent with
@@ -326,7 +346,7 @@ result.
 
 | action | args | result |
 |---|---|---|
-| `test` | `text`, `channel` (or `"dm"`), `sender`, `region`, `hops` (optional hex chain) | `{"matched": "id" or null, "reply": "...", "reason": "..."}`, plus `"nudge": "..."` when `region` is `*` and the channel has an unscoped reply. Never transmits. |
+| `test` | `text`, `channel` (or `"dm"`), `sender`, `region`, `hops` (optional hex chain) | `{"matched": "id" or null, "reply": "...", "reason": "...", "parts": ["1/2 ...", "2/2 ..."]}` (`parts` is the reply as it would go out; one item when it fits one packet), plus `"nudge": "..."` when `region` is `*` and the channel has an unscoped reply. Never transmits. |
 | `send` | `channel` (name or idx), `text`, `region` | `{"queued": true}` |
 | `announce_now` | `id` | `{"queued": true}` |
 | `clear_cooldowns` | | `{"cleared": n}` |
