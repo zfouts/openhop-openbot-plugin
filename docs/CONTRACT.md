@@ -92,6 +92,15 @@ unscoped, `#name` scopes to that region.
  "dm": null, "cooldown_s": 10}
 ```
 
+A saved `commands` list replaces the shipped defaults. So that new built-in
+commands still reach it, `commands_offered` lists every built-in command id
+the config has been offered. When the bot loads the config, and when the page
+loads it, a shipped command whose id is in neither `commands_offered` nor
+`commands` is added, and `commands_offered` becomes every shipped id (the page
+saves it with the next change). A config without `commands_offered` counts as
+having been offered the 1.9.0 set (`path ping mpath seen whois stats wx help
+about region me`). A built-in command you delete is not added back.
+
 `trigger` is matched case-insensitively against the start of the message
 text (after the sender's `name: ` prefix), on a word boundary; the longest
 match wins. `aliases` are extra triggers for the same command: they share

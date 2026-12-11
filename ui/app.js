@@ -180,11 +180,28 @@ function showAuth(on, err) {
   box.replaceChildren(form);
 }
 
+/* Built-in commands a config saved before commands_offered existed has been
+ * offered (the 1.9.0 set). Newer ones are added once; one you delete stays
+ * deleted. The bot applies the same rule (config.offer_new_commands). */
+const BASELINE_COMMANDS = ['path', 'ping', 'mpath', 'seen', 'whois', 'stats', 'wx', 'help', 'about', 'region', 'me'];
+let newCommands = [];    // triggers added by offerNewCommands on the last load
+function offerNewCommands(out, saved, dflt) {
+  const shipped = ((dflt && dflt.commands) || []).filter((c) => isObj(c) && c.id);
+  if (!saved || !Array.isArray(saved.commands) || !shipped.length) return [];
+  const offered = Array.isArray(out.commands_offered) ? out.commands_offered : BASELINE_COMMANDS;
+  const have = new Set(out.commands.map((c) => String(c.id)));
+  const added = shipped.filter((c) => !offered.includes(c.id) && !have.has(c.id));
+  added.forEach((c) => out.commands.push(clone(c)));
+  out.commands_offered = [...new Set([...offered, ...shipped.map((c) => c.id)])].sort();
+  return added.map((c) => c.trigger || c.id);
+}
 async function fetchConfig() {
   const r = await api('GET', API_SETTINGS + '?id=' + encodeURIComponent(PLUGIN_ID));
-  const c = r.config || r.saved || r.defaults || {};
+  const saved = r.config || r.saved || null;
+  const c = saved || r.defaults || {};
   const out = deepMerge(DEFAULTS, c);
   delete out._cmd; delete out._runtime;
+  newCommands = offerNewCommands(out, saved, r.defaults);
   return out;
 }
 async function fetchRuntime() {
@@ -1984,6 +2001,7 @@ async function boot() {
     savedStr = JSON.stringify(cfg);
     await fetchRuntime();
     draw();
+    if (newCommands.length) toast('New built-in command' + (newCommands.length > 1 ? 's' : '') + ': ' + newCommands.join(', ') + '. It is on the Commands tab and is saved with your next change.');
     checkUpdates(false);
   } catch (e) {
     if (e.auth) return;

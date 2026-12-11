@@ -18,7 +18,7 @@ import re
 import site
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Mapping, Tuple
 
 from .engine.schedule import Schedule
 
@@ -454,5 +454,44 @@ def _validate_notify(cfg: Dict[str, Any], problems: List[str]) -> None:
     cfg["notify"] = out
 
 
+# Built-in commands a config saved before ``commands_offered`` existed has
+# already been offered: the 1.9.0 defaults. Anything newer is added once.
+BASELINE_COMMANDS = ("path", "ping", "mpath", "seen", "whois", "stats", "wx", "help", "about",
+                     "region", "me")
+
+
+def offer_new_commands(cfg: Dict[str, Any], dflt: Mapping[str, Any]
+                       ) -> Tuple[Dict[str, Any], List[str]]:
+    """Add the shipped commands this config hasn't been offered yet; returns
+    (config, ids added). A saved ``commands`` list replaces the defaults, so
+    without this a new built-in command never reaches an existing install.
+    ``commands_offered`` records every built-in id offered, so one the
+    operator deleted stays deleted. The page applies the same rule and saves
+    the record."""
+    shipped = [c for c in dflt.get("commands") or [] if isinstance(c, dict) and c.get("id")]
+    offered = cfg.get("commands_offered")
+    if not isinstance(offered, list):
+        offered = list(BASELINE_COMMANDS)
+    cmds = cfg.get("commands")
+    if not isinstance(cmds, list):
+        return cfg, []
+    have = {str(c.get("id")) for c in cmds if isinstance(c, dict)}
+    added = []
+    for c in shipped:
+        if c["id"] not in offered and c["id"] not in have:
+            cmds.append(copy.deepcopy(c))
+            added.append(c["id"])
+    cfg["commands_offered"] = sorted(set(map(str, offered)) | {c["id"] for c in shipped})
+    return cfg, added
+
+
 def load(path: Path) -> Tuple[Dict[str, Any], List[str]]:
-    return validate(deep_merge(defaults(), read_json(path)))
+    raw = read_json(path)
+    dflt = defaults()
+    cfg = deep_merge(dflt, raw)
+    if isinstance(raw, dict) and "commands" in raw:
+        cfg, added = offer_new_commands(cfg, dflt)
+        if added:
+            logger.info("built-in commands new since this config was saved: %s",
+                        ", ".join(added))
+    return validate(cfg)
