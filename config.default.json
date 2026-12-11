@@ -52,6 +52,7 @@
     "part_gap_s": 10
   },
   "bans": [],
+  "admins": [],
   "auto_ban": {
     "enabled": false,
     "strikes": 5,

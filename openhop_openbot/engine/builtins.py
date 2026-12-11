@@ -544,13 +544,15 @@ def _ctx(key: str, default: str = ""):
 
 
 def _channel_admin(ctx) -> bool:
-    """A DM from a key in ``discovery.admins``. Only a DM counts: anyone can
-    take an admin's name on a channel, not their key."""
+    """A DM from a key in ``admins`` or ``discovery.admins``. Only a DM counts:
+    anyone can take an admin's name on a channel, not their key."""
     prefix = bytes(ctx.get("sender_prefix") or b"").hex()
     if ctx.get("channel") != "dm" or len(prefix) < 12:
         return False
-    admins = ((ctx.get("cfg") or {}).get("discovery") or {}).get("admins") or []
-    return any(str(a).lower().startswith(prefix) for a in admins)
+    cfg = ctx.get("cfg") or {}
+    keys = list((cfg.get("discovery") or {}).get("admins") or [])
+    keys += [a.get("pubkey") for a in cfg.get("admins") or [] if isinstance(a, dict)]
+    return any(str(k or "").lower().startswith(prefix) for k in keys)
 
 
 CHANNELS_ON_AIR = 5             # the busiest; the page lists them all

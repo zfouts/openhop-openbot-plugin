@@ -275,6 +275,22 @@ it as `skipped` with reason `yielded`, and the activity log as a `skip`.
 DMs, follow-ups, unscoped replies, announcements and notifications never
 yield.
 
+### Admins
+
+```json
+"admins": [{"name": "zach", "pubkey": "39aacb80...<64 hex>"}]
+```
+
+Requests from an admin skip the requester cooldown, each command's
+`cooldown_s`, the per-sender cap and automatic bans; the hourly airtime budget
+still applies. A DM is from an admin when its sender's 6-byte key prefix
+starts an admin `pubkey`. A channel message carries no key in MeshCore (only
+the name the sender typed), so on a channel an admin is matched by `name`
+(case and spacing ignored); anyone using that name skips the limits there too,
+and gains nothing else. Admins' keys may also hide channels by DM (`!channel
+del`), as `discovery.admins` may. Each entry needs a name or a pubkey (hex,
+12-64 digits); bad ones are reported and skipped.
+
 ### Per-sender limits
 
 A request that passes scope must also pass, in order:

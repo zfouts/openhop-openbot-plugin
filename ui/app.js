@@ -27,7 +27,7 @@ const DEFAULTS = {
   channels: [], join: ['#openbot'], regions: [],
   scope: { channels: [], regions: [], allow_dm: true, protected_channels: ['Public'], max_hops: null },
   limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true, quiet_s: 2, quiet_max_s: 15, yield_hop_s: 2, yield_jitter_s: 2, tx_airtime_s_per_hour: 36, max_packet_bytes: 99, max_parts: 4, part_gap_s: 10 },
-  bans: [], auto_ban: { enabled: false, strikes: 5, window_s: 600, ban_h: 24 }, nudges: [],
+  bans: [], admins: [], auto_ban: { enabled: false, strikes: 5, window_s: 600, ban_h: 24 }, nudges: [],
   commands: [], announcements: [],
   weather: { units: 'auto', default_country: 'us', contact: '' },
   corescope: { enabled: false, base_url: '', regions: true, shortener: 'v.gd', shortener_url: '', shortener_key: '', mpath_wait_s: 30 },
@@ -295,6 +295,10 @@ function validate() {
     (c.discovery.names || []).forEach((n) => { if (!validChan(n)) e.push('Channels: ' + n + ' is not a channel name (# then up to 31 letters, digits, _ or -)'); });
     (c.discovery.admins || []).forEach((a) => { if (!/^[0-9a-fA-F]{12,64}$/.test(a)) e.push('Channels: admin ' + a + ' is not a public key (12 to 64 hex digits)'); });
   }
+  (c.admins || []).forEach((a, i) => {
+    if (!String(a.name || '').trim() && !String(a.pubkey || '').trim()) e.push('Admin ' + (i + 1) + ': needs a name or a public key');
+    else if (a.pubkey && !/^[0-9a-fA-F]{12,64}$/.test(a.pubkey)) e.push('Admin ' + (i + 1) + ': public key must be 12 to 64 hex digits');
+  });
   opt(c.limits.user_max_requests, 'Most answered commands per sender', 0, 1000, true); opt(c.limits.user_window_s, 'Per-sender window', 10, 86400);
   c.bans.forEach((b, i) => { if (!String(b.pattern || '')) e.push('Ban ' + (i + 1) + ': pattern is required (an empty one would match everyone)'); });
   opt(c.auto_ban.strikes, 'Refusals before an automatic ban', 1, 1000, true); opt(c.auto_ban.window_s, 'Automatic ban window', 10, 86400); opt(c.auto_ban.ban_h, 'Automatic ban length', 0.1, 8760);
@@ -1258,6 +1262,31 @@ function flagOn(obj, key, label) {
   el.addEventListener('change', () => { obj[key] = el.checked; changed(); });
   return el;
 }
+/* admins: skip cooldowns and per-sender limits; may hide channels by DM. */
+function adminsCard() {
+  const box = h('div', { class: 'stack' });
+  const contacts = () => (rt && Array.isArray(rt.contacts) ? rt.contacts : []);
+  const pick = h('select', { 'aria-label': 'Add an admin from the companion\'s contacts' });
+  const render = () => {
+    pick.replaceChildren(h('option', { value: '', text: 'Add from contacts…' }),
+      ...contacts().filter((c) => !cfg.admins.some((a) => a.pubkey === c.pubkey)).map((c) => h('option', { value: c.pubkey, text: c.name + ' (' + c.pubkey.slice(0, 8) + ')' })));
+    box.replaceChildren(cfg.admins.length ? h('div', { class: 'stack' }, cfg.admins.map((a, i) => h('div', { class: 'row' },
+      field('Name (on channels)', textIn(a, 'name', { ph: 'as it appears on channels' }), null, 'grow'),
+      field('Public key (in DMs)', textIn(a, 'pubkey', { mono: true, ph: '64 hex digits' }), null, 'grow'),
+      h('button', { type: 'button', class: 'sm danger', text: 'Remove', 'aria-label': 'Remove admin ' + (i + 1), onclick: () => { cfg.admins.splice(i, 1); changed(); render(); } }))))
+      : h('p', { class: 'muted', text: 'No admins.' }));
+  };
+  pick.addEventListener('change', () => {
+    const c = contacts().find((x) => x.pubkey === pick.value);
+    if (c) { cfg.admins.push({ name: c.name, pubkey: c.pubkey }); changed(); render(); }
+  });
+  render();
+  return h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Admins' }), pick,
+      h('button', { type: 'button', text: 'Add admin', onclick: () => { cfg.admins.push({ name: '', pubkey: '' }); changed(); render(); } })),
+    h('p', { class: 'hint', text: 'Admins skip the cooldowns, the per-sender cap and automatic bans; the hourly airtime budget still applies. In a DM an admin is known by key. On a channel only the name is sent (MeshCore channel messages carry no key), so anyone using an admin\'s name skips the limits there too, but gains nothing else: hiding a channel ("!channel del") takes a DM from the key.' }),
+    box);
+}
+
 function tabModeration() {
   const ab = cfg.auto_ban, lim = cfg.limits;
   const list = h('div');
@@ -1310,6 +1339,7 @@ function tabModeration() {
   refresh();
 
   return { el: h('div', {},
+    adminsCard(),
     h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Bans' }), add),
       h('p', { text: 'The bot ignores a banned sender: no command replies and no unscoped replies. Their messages still count in the roster and traffic, since that is what the radio heard.' }),
       h('p', { class: 'hint', text: 'Each pattern is a regular expression (Python syntax) searched anywhere in the sender\'s name, so anchor it to match a whole name: ^bob$. A channel sender is only a name, so anyone can use any name; on a DM the name is the contact name, or the first 8 hex digits of its key. Names are cut to 64 characters before matching. Avoid nested repeats such as (a+)+.' }),

@@ -314,6 +314,19 @@ class Engine:
 
     # ------------------------------------------------------------ handle ----
 
+    def is_admin(self, req: Request) -> bool:
+        """``req`` is from someone in ``admins``: by key in a DM; by name on a
+        channel (all a channel message carries, and anyone can copy it, so
+        admins only skip limits there, never gain powers)."""
+        admins = self.cfg.get("admins") or []
+        if req.is_dm:
+            prefix = bytes(req.sender_prefix or b"").hex()
+            return len(prefix) >= 12 and any(
+                str(a.get("pubkey") or "").lower().startswith(prefix) for a in admins)
+        who = mod.sender_key(req.sender)
+        return bool(who) and any(a.get("name") and mod.sender_key(a["name"]) == who
+                                 for a in admins)
+
     def cooldown_scope(self, req: Request) -> str:
         """Command cooldowns follow the sender across channels and regions."""
         return self.identity(req)
@@ -337,7 +350,7 @@ class Engine:
 
         held: List[Tuple[str, str]] = []
         hit: Optional[int] = None
-        if not dry_run:
+        if not dry_run and not self.is_admin(req):      # admins skip cooldowns and the cap
             key = self.identity(req)
             limits = self.cfg.get("limits") or {}
             floor = float(limits.get("user_cooldown_s") or 0)

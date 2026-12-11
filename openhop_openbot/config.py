@@ -171,6 +171,23 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     _validate_moderation(cfg, problems)
     _validate_notify(cfg, problems)
     _validate_discovery(cfg, problems)
+    admins = []
+    raw = cfg.get("admins")
+    for i, a in enumerate(raw if isinstance(raw, list) else [], 1):
+        if not isinstance(a, dict):
+            problems.append(f"admins #{i}: must be an object with name and/or pubkey; skipped")
+            continue
+        name = str(a.get("name") or "").strip()[:32]
+        key = str(a.get("pubkey") or "").strip().lower()
+        if key and not (12 <= len(key) <= 64 and all(c in "0123456789abcdef" for c in key)):
+            problems.append(f"admins #{i}: pubkey is not a public key (hex, 12+ digits); "
+                            "skipped")
+            continue
+        if not name and not key:
+            problems.append(f"admins #{i}: needs a name or a pubkey; skipped")
+            continue
+        admins.append({"name": name, "pubkey": key})
+    cfg["admins"] = admins
     up = cfg.get("updates")
     up = up if isinstance(up, dict) else {}
     auto = up.get("auto", False)
