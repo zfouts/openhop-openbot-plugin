@@ -17,7 +17,10 @@ import asyncio
 import base64
 import contextlib
 import copy
+import dataclasses
+import itertools
 import json
+import re
 import logging
 import math
 import os
@@ -31,6 +34,7 @@ from typing import Any, Deque, Dict, List, Optional
 
 from . import __version__
 from .config import PLUGIN_ID, load
+from .engine import parts
 from .engine.bot import DM, Engine, FollowUp, Request, chan_norm
 from .engine.builtins import BUILTINS, builtin_help
 from .engine.pathresolve import split_chain
@@ -61,7 +65,7 @@ from .mesh.frames import (
     hashtag_secret,
     region_key,
 )
-from .mesh.etiquette import HOUR_S, Etiquette, command_yields, mentions
+from .mesh.etiquette import HOUR_S, Etiquette, command_yields, mentions, name_key
 from .mesh.regionwatch import RegionWatch
 from .mesh.txqueue import EXTRA_GAP_S, TxJob, TxQueue
 from .services.geocode import Geocoder
@@ -80,6 +84,11 @@ RUNTIME_HEARTBEAT_S = 5.0
 CONTACTS_INTERVAL_S = 300
 ANNOUNCE_TICK_S = 15
 MAX_FOLLOW_UPS = 16
+# Multi-part replies kept so a requester can ask for one part again ("2/3").
+RESEND_KEEP_S = 600.0
+RESEND_MAX = 64
+RESEND_EVERY_S = 60.0           # the same part to the same requester
+_RESEND = re.compile(r"\s*([1-8])\s*(?:/|of)\s*([1-8])\s*", re.IGNORECASE)
 # Wait this long before replying to an unscoped sender: copies of the same
 # packet keep arriving, and one that carries a region means the sender did
 # scope it (the plain copy came from a replay or a bridge). At most this many
@@ -189,6 +198,9 @@ class Hub:
         self.etiquette.configure(limits)
         self._load_budget()
         self._rand = random.random
+        self._groups = itertools.count(1)
+        # (channel idx or DM key, requester) -> [{t, texts, job, resent}], newest last
+        self._resend: Dict[Any, List[Dict[str, Any]]] = {}
         self.tx = TxQueue(self._transmit, gap_s=float(limits.get("tx_gap_s", 2.5)),
                           max_per_min=int(limits.get("tx_max_per_min", 8)),
                           on_result=self._on_tx_result, etiquette=self.etiquette)
@@ -706,6 +718,7 @@ class Hub:
             if not (cmd and "{region_check" in str(cmd.get("reply") or "")):
                 await self._maybe_nudge(req)
         if not cmd:
+            self._maybe_resend(req)
             return
         self.counters["commands"] += 1
         self.log_activity("rx", channel=req.channel, region=req.region, sender=req.sender,
@@ -742,17 +755,99 @@ class Hub:
         st["last_fired"] = int(time.time())
         self.counters["replies"] += 1
         delay = self.etiquette.reply_delay(req.hops_n, self._rand()) if yields else 0.0
+        step = max(self._part_gap_s(), EXTRA_GAP_S)
         for i, text in enumerate([result.reply] + result.extra):
-            job = self._reply_job(req, result.matched, text, delay + EXTRA_GAP_S * i)
+            job = self._reply_job(req, result.matched, text, delay)
             if yields:
                 job.yield_to = (req.channel_idx, req.sender)
                 job.asked_at = asked_at
                 job.usage = usage if i == 0 else None
-            self.tx.put(job)
+            # each text after the parts of the one before it
+            delay += step * max(1, len(self._put_text(job, remember=req)))
         self.log_activity("reply", channel=req.channel, region=req.region, sender=req.sender,
                           text=result.reply, detail=result.matched)
         for follow_up in result.later:
             self._schedule_follow_up(req, result.matched, follow_up)
+
+    # ---------------------------------------------------------- parts ----
+
+    def _part_gap_s(self) -> float:
+        return parts.settings(self.cfg.get("limits") or {})[2]
+
+    def _split(self, text: str, *, dm: bool, scope: Optional[bytes]) -> List[str]:
+        """``text`` as the parts it goes out as (engine/parts.py). Counted as
+        scoped unless forced unscoped: the companion may add its default."""
+        packet, max_parts, _ = parts.settings(self.cfg.get("limits") or {})
+        room = parts.text_room(packet, node_name=str(self.node.get("name") or ""),
+                               dm=dm, scoped=not dm and scope != b"")
+        return parts.split(text, room, max_parts)
+
+    def _put_text(self, job: TxJob, remember: Optional[Request] = None) -> List[TxJob]:
+        """Queue ``job``, as numbered parts when its text is too long for one
+        packet. The parts share a group: part 1 is budgeted for all of them,
+        and if any is not sent the rest are cancelled (_on_tx_result).
+        Returns the jobs queued, [] when the queue refused them. With
+        ``remember``, a multi-part text is kept so that requester can ask for
+        a part again."""
+        texts = self._split(job.text, dm=job.dm_prefix is not None, scope=job.scope)
+        if len(texts) == 1:
+            job.text = texts[0]
+            return [job] if self.tx.put(job) else []
+        gid, n, gap = next(self._groups), len(texts), self._part_gap_s()
+        start = max(job.not_before, time.monotonic())
+        out = [dataclasses.replace(
+            job, text=t, group=gid, part=(i + 1, n), not_before=start + i * gap,
+            group_rest=tuple(texts[1:]) if i == 0 else (),
+            usage=job.usage if i == 0 else None) for i, t in enumerate(texts)]
+        for p in out:
+            if not self.tx.put(p):          # its report cancels the parts already queued
+                return []
+        if remember is not None:
+            self._remember(remember, out[0], texts)
+        return out
+
+    def _resend_key(self, req: Request) -> Any:
+        if req.is_dm:
+            return ("dm", bytes(req.sender_prefix).hex())
+        return (req.channel_idx, name_key(req.sender))
+
+    def _remember(self, req: Request, job: TxJob, texts: List[str]) -> None:
+        now = time.monotonic()
+        key = self._resend_key(req)
+        entries = [e for e in self._resend.pop(key, []) if now - e["t"] <= RESEND_KEEP_S]
+        entries.append({"t": now, "texts": list(texts), "job": job, "resent": {}})
+        self._resend[key] = entries[-4:]
+        while len(self._resend) > RESEND_MAX:
+            self._resend.pop(next(iter(self._resend)))
+
+    def _maybe_resend(self, req: Request) -> bool:
+        """``req`` is exactly ``n/N`` (or ``n of N``) from someone the bot
+        recently sent an N-part reply: send part n again. True when handled."""
+        m = _RESEND.fullmatch(req.text or "")
+        if not m or self._is_me(req.sender):
+            return False
+        n, total = int(m.group(1)), int(m.group(2))
+        now = time.monotonic()
+        entries = [e for e in self._resend.get(self._resend_key(req), [])
+                   if now - e["t"] <= RESEND_KEEP_S and len(e["texts"]) == total]
+        if not entries or not 1 <= n <= total:
+            return False
+        if self.engine.ban_reason(req.sender, time.time(), self.engine.identity(req)):
+            return True
+        entry = entries[-1]
+        if now - entry["resent"].get(n, -RESEND_EVERY_S) < RESEND_EVERY_S:
+            self.log_activity("skip", channel=req.channel, sender=req.sender,
+                              detail="resend %d/%d: sent again under a minute ago" % (n, total))
+            return True
+        entry["resent"][n] = now
+        tmpl: TxJob = entry["job"]
+        job = TxJob(text=entry["texts"][n - 1], channel_idx=tmpl.channel_idx,
+                    dm_prefix=tmpl.dm_prefix, scope=tmpl.scope, kind=tmpl.kind,
+                    label="%s resend %d/%d" % (tmpl.label, n, total), part=(n, total))
+        self.tx.put(job)
+        self.log_activity("reply", channel=req.channel, region=req.region, sender=req.sender,
+                          text=job.text, detail="resend %d/%d" % (n, total))
+        return True
 
     def _reply_job(self, req: Request, cid: str, text: str, delay_s: float = 0.0,
                    kind: str = "reply") -> TxJob:
@@ -794,8 +889,8 @@ class Hub:
             return
         if not text:
             return
-        text = clamp_bytes(str(text))
-        self.tx.put(self._reply_job(req, cid, text, kind="follow-up"))
+        text = str(text)
+        self._put_text(self._reply_job(req, cid, text, kind="follow-up"), remember=req)
         self.log_activity("reply", channel=req.channel, region=req.region, sender=req.sender,
                           text=text, detail="%s (follow-up)" % cid)
 
@@ -866,10 +961,9 @@ class Hub:
             return
         if rule is None:
             return
-        text = clamp_bytes(text)
-        if not self.tx.put(TxJob(text=text, channel_idx=req.channel_idx,
-                                 scope=self.scope_for(str(rule.get("region") or "")),
-                                 label="nudge:%s" % req.channel, kind="nudge")):
+        if not self._put_text(TxJob(text=text, channel_idx=req.channel_idx,
+                                    scope=self.scope_for(str(rule.get("region") or "")),
+                                    label="nudge:%s" % req.channel, kind="nudge")):
             self.store.drop_nudge(row)      # not sent, so it does not count
             return
         self.log_activity("nudge", channel=req.channel, region=req.region,
@@ -929,10 +1023,19 @@ class Hub:
     def _on_tx_result(self, job: TxJob, ok: bool, why: str) -> None:
         yielded = not ok and why.startswith("answered by")
         capped = not ok and why == "airtime cap"
+        cancelled = not ok and why == "cancelled"
+        if job.group is not None:
+            if not ok and not cancelled:        # all of a long reply or none of it
+                self.tx.cancel(lambda j: j.group == job.group)
+            elif ok and job.part and job.part[0] == 1:
+                for j in self.tx.find(lambda j: j.group == job.group):
+                    j.yield_to = None           # it has started answering: finish
         if job.usage is not None:
             self._record_usage(job.usage, "skipped" if yielded else "answered",
                                "yielded" if yielded else None)
-        if yielded:
+        if cancelled:
+            logger.debug("tx %s part %s cancelled", job.label, job.part)
+        elif yielded:
             self.log_activity("skip", text=job.text, detail="%s: %s" % (job.label, why))
         elif capped:
             self.log_activity("error", text=job.text, detail="tx %s: %s" % (job.label, why))
@@ -956,7 +1059,7 @@ class Hub:
         channel = "dm" if dm else str((self.slots.get(job.channel_idx) or {}).get("name")
                                       or job.channel_idx)
         outcome = "sent" if ok else ("dropped" if why in ("queue full", "stale") or yielded
-                                     or capped else "failed")
+                                     or capped or cancelled else "failed")
         self._record_tx(job.kind, channel, nbytes, outcome)
 
     def _preamble(self) -> int:
@@ -976,10 +1079,16 @@ class Hub:
 
     def _job_airtime_s(self, job: TxJob) -> Optional[float]:
         """Estimated time on air for ``job``, None when the radio is not known."""
-        nbytes = airtime.text_packet_bytes(job.text, node_name=str(self.node.get("name") or ""),
-                                           dm=job.dm_prefix is not None, scoped=bool(job.scope))
-        ms = airtime.airtime_ms(nbytes, self.node.get("radio"), self._preamble())
-        return None if ms is None else ms / 1000.0
+        total = 0.0
+        for text in (job.text, *job.group_rest):     # part 1 pays for the whole reply
+            nbytes = airtime.text_packet_bytes(text, node_name=str(self.node.get("name") or ""),
+                                               dm=job.dm_prefix is not None,
+                                               scoped=bool(job.scope))
+            ms = airtime.airtime_ms(nbytes, self.node.get("radio"), self._preamble())
+            if ms is None:
+                return None
+            total += ms / 1000.0
+        return total
 
     def _load_budget(self) -> None:
         """The last hour's transmissions, so a restart doesn't reset the airtime budget."""
@@ -1021,8 +1130,9 @@ class Hub:
         if idx is None:
             self.log_activity("error", text=text, detail="no channel %r" % channel)
             return False
-        return self.tx.put(TxJob(text=text, channel_idx=idx, scope=self.scope_for(region),
-                                 label=label or "send", kind=kind))
+        return bool(self._put_text(TxJob(text=text, channel_idx=idx,
+                                         scope=self.scope_for(region),
+                                         label=label or "send", kind=kind)))
 
     # ------------------------------------------------------- announcements --
 
@@ -1105,7 +1215,7 @@ class Hub:
             job = TxJob(text=text, channel_idx=idx, kind="notify",
                         scope=self.scope_for(str(target.get("region") or "")),
                         label="notify:%s" % target.get("channel"))
-        return None if self.tx.put(job) else "send queue full"
+        return None if self._put_text(job) else "send queue full"
 
     def _notify_started(self) -> None:
         if self._started_notified:
@@ -1323,9 +1433,11 @@ class Hub:
         )
         req.scope = req.region
         res = self.engine.handle(req, dry_run=True)
+        scope = None if req.is_dm else self.engine.reply_scope(req.region)
         out = {"matched": res.matched, "reply": res.reply, "extra": res.extra,
                "reason": res.reason,
-               "bytes": len(res.reply.encode("utf-8"))}
+               "bytes": len(res.reply.encode("utf-8")),
+               "parts": self._split(res.reply, dm=req.is_dm, scope=scope) if res.reply else []}
         if req.region == REGION_UNSCOPED:
             nudge = self.engine.nudge_preview(req)
             if nudge:
