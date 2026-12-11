@@ -82,7 +82,9 @@ it); `[]` joins nothing.
 to help the mesh (OpenBot <version>)`. A bot that hears a hello there records
 its sender as an OpenBot and answers, after a random 5-60 s wait,
 `@[<sender>] welcome, OpenBot <version> here`, at most once a day per sender;
-a welcome heard records its poster too. Neither counts as a command or yields.
+a welcome heard records its poster too. Both always go out as one message,
+never in parts (they are recognised by their exact text). Neither counts as a
+command or yields.
 Turned off, the bot records but says nothing. The default `openbots` command
 (`!openbots`, only on #openbot, reply `{openbots}`) answers `openbots:
 LibertyHillBot 2.0.0 (me), SaBot 2.0.0` (heard in the last 7 days). Names are

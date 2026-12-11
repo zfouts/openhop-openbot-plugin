@@ -868,7 +868,8 @@ class Hub:
                                dm=dm, scoped=not dm and scope != b"")
         return parts.split(text, room, max_parts)
 
-    def _put_text(self, job: TxJob, remember: Optional[Request] = None) -> List[TxJob]:
+    def _put_text(self, job: TxJob, remember: Optional[Request] = None,
+                  split: bool = True) -> List[TxJob]:
         """Queue ``job``, as numbered parts when its text is too long for one
         packet. The parts share a group: part 1 is budgeted for all of them,
         and if any is not sent the rest are cancelled (_on_tx_result).
@@ -877,6 +878,9 @@ class Hub:
         a part again."""
         if not self.active:
             return []
+        if not split:                   # one frame whatever its size (#openbot hello/welcome)
+            job.text = clamp_bytes(job.text)
+            return [job] if self.tx.put(job) else []
         texts = self._split(job.text, dm=job.dm_prefix is not None, scope=job.scope)
         if len(texts) == 1:
             job.text = texts[0]
@@ -956,8 +960,9 @@ class Hub:
         idx = self._openbot_slot()
         if idx is None or not self.active or not self.peers.hello_due():
             return
+        # Never in parts: other OpenBots recognise the hello by its exact text.
         if self._put_text(TxJob(text=openbots.hello_text(__version__), channel_idx=idx,
-                                label="openbot:hello", kind="announce")):
+                                label="openbot:hello", kind="announce"), split=False):
             self.peers.said_hello()
             self.log_activity("announce", channel=openbots.CHANNEL, detail="hello")
 
@@ -978,7 +983,7 @@ class Hub:
             job = TxJob(text=openbots.welcome_text(req.sender, __version__),
                         channel_idx=req.channel_idx, label="openbot:welcome", kind="reply",
                         not_before=time.monotonic() + lo + self._rand() * (hi - lo))
-            if self._put_text(job):
+            if self._put_text(job, split=False):
                 self.peers.welcomed(req.sender)
         self._dirty.set()
         return True

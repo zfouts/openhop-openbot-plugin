@@ -135,3 +135,14 @@ def test_runtime(hub, tmp_path):
     hub._write_runtime()
     rt = json.loads((tmp_path / "runtime.json").read_text())
     assert rt["openbots"]["slot"] == 4 and rt["openbots"]["peers"] == []
+
+
+async def test_hello_and_welcome_are_never_split(hub, tmp_path):
+    from openhop_openbot import __version__
+    hub.cfg["limits"]["max_packet_bytes"] = 64           # would split anything long
+    hub.node["name"] = "A Rather Long Bot Name Here"
+    hub._say_hello()
+    await on_openbot(hub, "SaBot: " + hello_text("2.0.0"))
+    got = [j.text for j in hub.tx._jobs]
+    assert got == [hello_text(__version__), welcome_text("SaBot", __version__)]
+    assert all(j.part is None for j in hub.tx._jobs)
