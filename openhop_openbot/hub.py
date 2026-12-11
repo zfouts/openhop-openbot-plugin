@@ -35,6 +35,7 @@ from typing import Any, Deque, Dict, List, Optional
 from . import __version__
 from .config import PLUGIN_ID, load
 from .engine import parts
+from .engine import peers as openbots
 from .engine.bot import DM, Engine, FollowUp, Request, chan_norm
 from .engine.builtins import BUILTINS, builtin_help
 from .engine.pathresolve import split_chain
@@ -173,6 +174,8 @@ class Hub:
         self.engine = Engine(self.cfg, self.store, node=self.node)
         self.discovery = Discovery(self.store)
         self.engine.discovery = self.discovery
+        self.peers = openbots.Peers(self.store)
+        self.engine.peers = self.peers
         self._configure_discovery()
         self._known_sig: Any = None
         self.cs_names: Dict[str, Any] = {"attempt_at": None, "fetched_at": None,
@@ -640,6 +643,7 @@ class Hub:
                         self.correlator.channel_hashes.setdefault(
                             idx, channel_hash_byte(hashtag_secret(name)))
         await self._join_channels(empty)
+        self._say_hello()               # once a day at most, and only on #openbot
         self._dirty.set()
         return [{"idx": i, **s} for i, s in sorted(self.slots.items())]
 
@@ -776,6 +780,8 @@ class Hub:
                               path=">".join(req.hops) or None, ts=req.ts)
         if req.hops:
             self.store.record_chain(req.hops)
+        if self._on_openbot_message(req):
+            return
         cmd = self.engine.find_command(req.text)
         if not req.is_dm and not self._is_me(req.sender):
             for name in mentions(req.text):
@@ -927,6 +933,52 @@ class Hub:
         self.tx.put(job)
         self.log_activity("reply", channel=req.channel, region=req.region, sender=req.sender,
                           text=job.text, detail="resend %d/%d" % (n, total))
+        return True
+
+    # ----------------------------------------------------- #openbot peers ---
+
+    def _hello_at(self) -> Optional[float]:
+        v = self.store.kv_get("openbot_hello_at")
+        try:
+            return float(v) if v is not None else None
+        except ValueError:
+            return None
+
+    def _openbot_slot(self) -> Optional[int]:
+        return next((i for i, s in sorted(self.slots.items())
+                     if str(s.get("name") or "").lower() == openbots.CHANNEL and s.get("ok")),
+                    None)
+
+    def _say_hello(self) -> None:
+        """Hello on #openbot: after joining or a restart, at most once a day."""
+        idx = self._openbot_slot()
+        if idx is None or not self.active or not self.peers.hello_due():
+            return
+        if self._put_text(TxJob(text=openbots.hello_text(__version__), channel_idx=idx,
+                                label="openbot:hello", kind="announce")):
+            self.peers.said_hello()
+            self.log_activity("announce", channel=openbots.CHANNEL, detail="hello")
+
+    def _on_openbot_message(self, req: Request) -> bool:
+        """A hello or welcome on #openbot: record the OpenBot that posted it,
+        and welcome a newcomer (once a day each). True when it was one."""
+        if req.is_dm or str(req.channel).lower() != openbots.CHANNEL or self._is_me(req.sender):
+            return False
+        got = openbots.parse(req.text)
+        if got is None:
+            return False
+        kind, _, version = got
+        self.peers.seen(req.sender, version, hops=req.hops_n)
+        self.log_activity("info", channel=req.channel, sender=req.sender,
+                          detail="OpenBot %s (%s)" % (version or "?", kind))
+        if kind == "hello" and self.active and self.peers.should_welcome(req.sender):
+            lo, hi = openbots.WELCOME_DELAY_S
+            job = TxJob(text=openbots.welcome_text(req.sender, __version__),
+                        channel_idx=req.channel_idx, label="openbot:welcome", kind="reply",
+                        not_before=time.monotonic() + lo + self._rand() * (hi - lo))
+            if self._put_text(job):
+                self.peers.welcomed(req.sender)
+        self._dirty.set()
         return True
 
     # ------------------------------------------------------------ on/off ---
@@ -1736,6 +1788,9 @@ class Hub:
             "channels": [{"idx": i, **s} for i, s in sorted(self.slots.items())],
             "regions_seen": dict(self.regions_seen),
             "regions": self._regions_runtime(),
+            "openbots": {"slot": self._openbot_slot(),
+                         "hello_at": self._hello_at(),
+                         "peers": self.peers.rows()},
             "discovery": {**self.discovery.summary(),
                           "corescope": {"enabled": self._cs_names_client() is not None,
                                         **self.cs_names}},

@@ -1800,6 +1800,7 @@ function tabChannels() {
   const contacts = () => (rt && Array.isArray(rt.contacts) ? rt.contacts : []);
   const nameOf = (pk) => { const c = contacts().find((x) => String(x.pubkey).toLowerCase().startsWith(String(pk).toLowerCase())); return c ? c.name : ''; };
   const body = h('div');
+  const peersBox = h('div');
   const addIn = h('input', { class: 'mono', placeholder: '#name', 'aria-label': 'Channel name to try', autocomplete: 'off' });
   const addBtn = h('button', { type: 'button', text: 'Try this name', onclick: async () => {
     const v = addIn.value.trim();
@@ -1823,6 +1824,15 @@ function tabChannels() {
     if (res) toast(res.ok ? 'CoreScope knows ' + res.result.names + ' names; ' + res.result.listed + ' newly listed' : res.error, !res.ok);
   } });
   const refresh = () => {
+    const ob = (rt && rt.openbots) || {};
+    const peers = ob.peers || [];
+    peersBox.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'OpenBots on #openbot' }),
+      h('p', { class: 'hint', text: ob.slot == null
+        ? 'Not on #openbot. Add it under "Also join" on the Scope & Regions tab to meet other OpenBots there.'
+        : 'On #openbot (slot ' + ob.slot + '). The bot says hello when it joins and after a restart (at most once a day); other OpenBots welcome it, and it welcomes newcomers. Last hello: ' + (ob.hello_at ? ago(ob.hello_at) : 'not yet') + '. "!openbots" lists them on #openbot.' }),
+      peers.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['OpenBot', 'Version', 'Hops', 'First seen', 'Last seen'].map((t) => h('th', { text: t })))),
+        h('tbody', {}, peers.map((p) => h('tr', {}, h('td', { text: p.name }), h('td', { class: 'mono', text: p.version || '?' }), h('td', { text: p.hops ?? '' }), h('td', { text: ago(p.first_seen) }), h('td', { text: ago(p.last_seen) }))))))
+        : h('p', { class: 'muted', text: 'No other OpenBots heard yet.' })));
     const x = (rt && rt.discovery) || {};
     const rows = x.channels || [];
     const cs = x.corescope || {};
@@ -1844,6 +1854,7 @@ function tabChannels() {
   return { el: h('div', {},
     h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Channels heard nearby' })),
     body,
+    peersBox,
     h('div', { class: 'card stack' }, h('h2', { text: 'Try a name' }),
       h('p', { class: 'hint', text: 'Hashtag channels have a key anyone can work out from the name. The bot keeps a few packets from channels it does not know and lists a name once its key decrypts one. Nothing is said on air, and no message text is kept. Anyone can also send "!channel add #name".' }),
       h('div', { class: 'row' }, addIn, addBtn)),

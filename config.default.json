@@ -205,6 +205,19 @@
       "regions": [],
       "dm": null,
       "cooldown_s": 10
+    },
+    {
+      "id": "openbots",
+      "enabled": true,
+      "trigger": "!openbots",
+      "description": "The OpenBots heard on #openbot",
+      "reply": "{openbots}",
+      "channels": [
+        "#openbot"
+      ],
+      "regions": [],
+      "dm": false,
+      "cooldown_s": 30
     }
   ],
   "announcements": [],

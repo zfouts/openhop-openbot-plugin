@@ -41,7 +41,8 @@ UNKNOWN_AIRTIME_S = 1.0     # radio settings not known yet
 
 # Commands whose answer depends on this bot (where it is, what it counted):
 # another bot's answer is not the same answer, so they don't yield by default.
-OWN_VIEW = frozenset({"path", "ping", "mpath", "me", "region", "about", "stats", "channel", "version"})
+OWN_VIEW = frozenset({"path", "ping", "mpath", "me", "region", "about", "stats", "channel",
+                      "version", "openbots"})
 
 _MENTION = re.compile(r"@\[([^\[\]]*)\]")
 

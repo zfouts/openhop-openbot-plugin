@@ -80,6 +80,7 @@ class Engine:
         self.corescope = corescope
         self.shortener = shortener
         self.discovery = None           # mesh/discovery.py, set by the hub
+        self.peers = None               # engine/peers.py, set by the hub
         # live node facts the hub keeps current: name, self_pos, started_at
         self.node = node if node is not None else {}
         self._bans_src: Any = None
@@ -272,6 +273,7 @@ class Engine:
             "corescope": self.corescope,
             "shortener": self.shortener,
             "discovery": self.discovery,
+            "peers": self.peers,
             "self_pubkey": self.node.get("pubkey"),
             "cfg": self.cfg,
             "commands": self.commands(),

@@ -66,6 +66,18 @@ written. With no empty slot the channel is skipped and an `error` activity
 says so. `#openbot` is joined by default (a config saved without `join` gets
 it); `[]` joins nothing.
 
+**OpenBots on #openbot.** In the slot named `#openbot`, after provisioning
+(on connect, or after a channel change) and at most once every 24 hours
+(kept in `openbot.db`), the bot posts `Hello #openbot, I am online and ready
+to help the mesh (OpenBot <version>)`. A bot that hears a hello there records
+its sender as an OpenBot and answers, after a random 5-60 s wait,
+`@[<sender>] welcome, OpenBot <version> here`, at most once a day per sender;
+a welcome heard records its poster too. Neither counts as a command or yields.
+Turned off, the bot records but says nothing. The default `openbots` command
+(`!openbots`, only on #openbot, reply `{openbots}`) answers `openbots:
+LibertyHillBot 2.0.0 (me), SaBot 2.0.0` (heard in the last 7 days). Names are
+what posters call themselves, so the list is a courtesy, not proof.
+
 ### Radio
 
 The companion reports the radio it transmits on; the bot shows it as
@@ -567,6 +579,9 @@ comes back as the action's error.
   "notify": {"sent": 3, "dropped": 0},
   "tx": {"airtime_hour_s": 4.2, "budget_s": 36, "yielded": 1, "capped": 0,
          "quiet_waits": 7},
+  "openbots": {"slot": 4, "hello_at": 1731170000,
+               "peers": [{"name": "SaBot", "version": "2.0.0", "first_seen": 1731100000,
+                          "last_seen": 1731170000, "hops": 3}]},
   "discovery": {"enabled": true, "private_7d": 2, "candidates": 61, "samples": 40,
                 "channels": [{"name": "#houston", "source": "onair", "added_by": "bob",
                               "first_heard": 1731100000, "last_heard": 1731170000,

@@ -592,6 +592,18 @@ def fn_channels(ctx, arg):
     return "!channel, !channel add #name, !channel del #name"
 
 
+def fn_openbots(ctx, arg):
+    """The OpenBots heard on #openbot in the last 7 days, this one first."""
+    peers = ctx.get("peers")
+    me = str(ctx.get("gateway") or "this bot")
+    items = ["%s %s (me)" % (me, __version__)]
+    if peers is not None:
+        for r in peers.recent():
+            if r["name"].casefold() != me.casefold():
+                items.append("%s %s" % (r["name"], r["version"] or "?"))
+    return "openbots: " + ", ".join(items)
+
+
 def fn_region_tag(ctx, arg):
     r = ctx.get("region") or ""
     return " [%s]" % r if r.startswith(("#", "$")) else ""
@@ -640,6 +652,7 @@ BUILTINS = {
     "region_check": fn_region_check,
     "me": fn_me,
     "channels": fn_channels,
+    "openbots": fn_openbots,
 }
 
 HELP = {
@@ -685,6 +698,8 @@ HELP = {
     "about": "What this bot is: OpenBot version, uptime, the help command and a link"
              " to the repository",
     "region_check": "Whether the request carried a region, as the radio heard it (!region)",
+    "openbots": "The OpenBots heard on #openbot in the last 7 days, with their versions"
+                " (!openbots)",
     "channels": "Hashtag channels heard nearby, busiest first (!channel); 'add #name' tries"
                 " a name (anyone), 'del #name' hides one (discovery admins, by DM)",
     "me": "What this bot knows about the sender: this message's hops and SNR, their"

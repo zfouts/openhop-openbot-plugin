@@ -22,13 +22,14 @@ repeater, with no server.
 | `!region` | Whether your message carried a region, as the bot heard it |
 | `!me` | What the bot knows about you: this message's hops and SNR, your adverts, distance |
 | `!channel` | Hashtag channels active nearby (`add #name` to suggest one) |
+| `!openbots` | The other OpenBots heard on #openbot (answers only there) |
 
 You can switch each one on or off and add your own commands from the
 plugin's page in the openHop web UI.
 
 ## Features
 
-- Joins `#openbot` in a free channel slot (never overwriting one), where OpenBot operators meet; remove it from the list to stay out
+- Joins `#openbot` in a free channel slot (never overwriting one): says hello, welcomes other OpenBots, and keeps a list of them (`!openbots` there); remove it from the list to stay out
 - One-click setup: Connect creates the bot's companion from the plugin page (no keygen, no `config.yaml`, no restart), with Turn off, Rotate key and Remove
 - Custom commands with reply templates ([docs/TEMPLATES.md](docs/TEMPLATES.md)), and aliases
 - Scope commands by channel, region, DM or hop count. The bot never replies on Public.
