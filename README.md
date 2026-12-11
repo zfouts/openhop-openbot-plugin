@@ -44,6 +44,7 @@ plugin's page in the openHop web UI.
 - Scheduled announcements
 - Operator notifications by channel or DM: a new release is out, someone was ignored, the bot started, or something needs attention
 - Usage charts for each command, user, channel and region
+- Config backups on every change, with one-click restore from the plugin page
 - One-click updates from GitHub releases, or optional automatic updates that check each release's SHA-256 before installing
 
 ## Install

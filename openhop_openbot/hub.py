@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
 from . import __version__
-from .config import PLUGIN_ID, load
+from .backups import Backups
+from .config import PLUGIN_ID, load, read_json
 from .engine import parts
 from .engine import peers as openbots
 from .engine.bot import DM, Engine, FollowUp, Request, chan_norm
@@ -268,6 +269,7 @@ class Hub:
         old, old_problems = self.cfg, getattr(self, "_good_problems", [])
         self.cfg, self.problems = cfg, problems
         self._good_problems = list(problems)
+        self._backup_config()
         logging.getLogger().setLevel(str(cfg.get("log_level") or "INFO").upper())
         if not initial:
             self.engine.cfg = cfg
@@ -981,6 +983,19 @@ class Hub:
         self._dirty.set()
         return True
 
+    # ----------------------------------------------------------- backups ---
+
+    def _backup_config(self, reason: str = "", force: bool = False) -> None:
+        """A copy of config.json as saved, for roll-back (backups.py)."""
+        try:
+            if not hasattr(self, "backups"):
+                self.backups = Backups(self.data_dir)
+            if self.backups.save(read_json(self.config_path), __version__, reason=reason,
+                                 force=force):
+                logger.info("config backed up%s", " (%s)" % reason if reason else "")
+        except Exception as exc:
+            logger.error("config backup failed: %s", exc)
+
     # ------------------------------------------------------------ on/off ---
 
     @property
@@ -1553,6 +1568,7 @@ class Hub:
         try:
             path = await asyncio.to_thread(
                 fetch_verified, latest, self.data_dir / "updates")
+            self._backup_config("before update to %s" % version, force=True)
             st.update(state="installing", at=time.time())
             logger.info("automatic update: installing %s (SHA-256 verified)", path.name)
             self.log_activity("info", detail="updating to %s (SHA-256 verified)" % version)
@@ -1684,6 +1700,11 @@ class Hub:
                 raise ValueError("give a name to test")
             return {"name": name,
                     "banned": await asyncio.to_thread(self.engine.ban_reason, name)}
+        if action == "backups":
+            return {"backups": await asyncio.to_thread(self.backups.list)}
+        if action == "backup_get":
+            return {"id": str(args.get("id") or ""),
+                    "config": await asyncio.to_thread(self.backups.get, args.get("id"))}
         if action == "channel_add":
             status, name, n = await asyncio.to_thread(
                 self.discovery.suggest, args.get("name"), "page", "", None, True)

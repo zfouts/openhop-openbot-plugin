@@ -1867,6 +1867,57 @@ function tabChannels() {
   ), refresh };
 }
 
+// ---------------------------------------------------------------- config backups
+/* The bot keeps a copy of config.json on every change and before an automatic
+ * update (backups.py). Restore loads one into the form; nothing changes until
+ * Save. The companion address and the setup state stay as they are now: an old
+ * copy may point at a companion that was rotated away. */
+function backupsCard() {
+  const list = h('div');
+  const when = (t) => new Date(t * 1000).toLocaleString();
+  const fetchOne = async (id) => {
+    const r = await runAction('backup_get', { id }, { timeout: 15000 });
+    const res = r && r.result;
+    if (!res) return null;
+    if (!res.ok) { toast(res.error || 'Could not read the backup', true); return null; }
+    return res.result.config;
+  };
+  const restore = (b) => async () => {
+    if (!confirm('Load the configuration saved ' + when(b.saved_at) + ' into the form?\n\nYour companion address stays as it is now. Nothing changes until you press Save.')) return;
+    const c = await fetchOne(b.id);
+    if (!c) return;
+    const keep = { companion: clone(cfg.companion), setup: clone(cfg.setup || {}) };
+    cfg = deepMerge(DEFAULTS, c);
+    Object.assign(cfg, keep);
+    draw();
+    toast('Loaded the backup from ' + when(b.saved_at) + '. Review the tabs, then Save to apply it.');
+  };
+  const download = (b) => async () => {
+    const c = await fetchOne(b.id);
+    if (!c) return;
+    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(c, null, 2)], { type: 'application/json' })), download: 'openbot-config-' + b.id + '.json' });
+    document.body.append(a); a.click(); a.remove();
+  };
+  const show = async () => {
+    showBtn.disabled = true;
+    const r = await runAction('backups', {}, { timeout: 15000 });
+    showBtn.disabled = false;
+    const res = r && r.result;
+    if (!res) return;
+    if (!res.ok) { toast(res.error || 'Could not list backups', true); return; }
+    const rows = res.result.backups || [];
+    list.replaceChildren(rows.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Saved', 'Version', 'What changed', ''].map((t) => h('th', { text: t })))),
+      h('tbody', {}, rows.map((b) => h('tr', {}, h('td', { text: when(b.saved_at) }), h('td', { class: 'mono', text: b.version || '' }),
+        h('td', { text: [b.reason, (b.config_changes || []).join(', ')].filter(Boolean).join(': ') }),
+        h('td', {}, h('div', { class: 'row' }, h('button', { type: 'button', class: 'sm', text: 'Restore', onclick: restore(b) }), h('button', { type: 'button', class: 'sm', text: 'Download', onclick: download(b) }))))))))
+      : h('p', { class: 'muted', text: 'No backups yet. One is made the next time the configuration changes.' }));
+  };
+  const showBtn = h('button', { type: 'button', text: 'Show backups', onclick: show });
+  return h('div', { class: 'card stack' }, h('h2', { text: 'Backups' }),
+    h('p', { class: 'hint', text: 'The bot keeps a copy of the configuration every time it changes, and before an automatic update: the last 50, and one a day for 30 days. Restore loads a copy into the form (your companion address stays); Save applies it. Copies hold the same secrets as the configuration and stay on the repeater.' }),
+    h('div', { class: 'row' }, showBtn), list);
+}
+
 // ---------------------------------------------------------------- companion setup
 /* Connect, Turn off/on, Rotate key and Remove, through openHop's identity API.
  * openHop starts a new companion at once, but a deleted one keeps its port
@@ -2129,6 +2180,7 @@ function tabAdvanced() {
         field('Most parts per message', numIn(cfg.limits, 'max_parts', { min: 1, max: 8, step: 1 }), 'Anything longer is cut and ends with \u2026. A requester can send "2/3" to get part 2 again.'),
         field('Gap between parts (s)', numIn(cfg.limits, 'part_gap_s', { min: 0, max: 60 }), 'Plus quiet air. Too short and a part collides with repeaters still relaying the one before.')),
       h('p', { class: 'hint', text: 'Per-sender limits are on the Moderation tab.' })),
+    backupsCard(),
     h('div', { class: 'card stack' }, h('h2', { text: 'Raw JSON' }),
       h('p', { class: 'hint', text: 'The whole configuration, including keys this console does not know about. Applying replaces the form state; nothing is saved until you press Save.' }),
       raw, h('div', { class: 'row' },

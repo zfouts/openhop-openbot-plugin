@@ -52,6 +52,16 @@ bot ignores it: `{"retired": [{"port": 5003, "at": 1731170000}],
 ports of companions removed since openHop last started (openHop keeps them
 until it restarts), never reused before then.
 
+### Backups
+
+Every time the bot loads a changed `config.json`, and right before an
+automatic update installs, it keeps a copy in `data/config_backups/` (the
+file as saved, without `_cmd`), with the bot version and the top-level keys
+that changed (commands as `+id` / `-id`). It keeps the last 50 and the newest
+copy of each day for 30 days. The `backups` and `backup_get` actions read
+them; the page's Restore loads one into the form (keeping the current
+`companion` and `setup`) to review and save.
+
 ### Joining channels
 
 ```json
@@ -468,6 +478,8 @@ result.
 | `corescope_regions` | | `{"regions": n, "partial": null \| "why"}`. Fetches CoreScope's region list now (`/api/scope-stats?window=7d` and `/api/scope-audit?window=1h`) and caches it in `data/corescope_regions.json`. Error when CoreScope or its region list (`corescope.regions`) is off, or the stats fetch fails; `partial` is set when only the repeater counts failed. The bot also fetches on start and every 6 hours. |
 | `usage` | `{"range": "24h"\|"7d"\|"30d"\|"90d"\|"1y"}` or `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}` | The usage report below. Dates are in `node.timezone`. |
 | `advert` | `{"flood": true\|false}` (default `true`) | `{"sent": bool, "flood": bool}`. Error if the companion is not connected. |
+| `backups` | | `{"backups": [{"id": "20261211-231500-123", "saved_at": 1797030900.1, "version": "2.0.0", "reason": "" \| "before update to 2.1.0", "config_changes": ["commands +version", "limits"]}]}`, newest first. |
+| `backup_get` | `id` | `{"id": "...", "config": {...}}`: that copy of `config.json`. |
 | `channel_add` | `name` | `{"status": "listed"\|"already"\|"shown"\|"pending", "name": "#name", "heard": n}`. Tries a channel name (and shows it if hidden). Error for a name that isn't one. |
 | `channel_hide`, `channel_show` | `name` | `{"ok": bool, "name": "#name"}`; `ok` is false when the channel isn't listed. |
 | `channel_names` | | `{"names": n, "listed": n}`. Fetches CoreScope's channel names now and tries them. Error when discovery, its CoreScope names or CoreScope are off, or the fetch fails. |
