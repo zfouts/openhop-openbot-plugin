@@ -192,6 +192,20 @@
           "regions": [],
           "dm": null,
           "cooldown_s": 30
+        },
+        {
+          "id": "channel",
+          "enabled": true,
+          "trigger": "!channel",
+          "aliases": [
+            "!channels"
+          ],
+          "description": "Hashtag channels heard nearby; add #name / del #name",
+          "reply": "{channels}",
+          "channels": [],
+          "regions": [],
+          "dm": null,
+          "cooldown_s": 10
         }
       ],
       "announcements": [],
@@ -209,13 +223,20 @@
         "shortener_key": "",
         "mpath_wait_s": 30
       },
+      "discovery": {
+        "enabled": true,
+        "admins": [],
+        "names": [],
+        "corescope": true
+      },
       "notify": {
         "targets": [],
         "events": {
           "update": false,
           "ignored": false,
           "started": false,
-          "problems": false
+          "problems": false,
+          "channels": false
         },
         "max_per_hour": 6
       }

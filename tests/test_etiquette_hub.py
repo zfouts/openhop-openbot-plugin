@@ -13,7 +13,8 @@ from .test_hub import FakeClient, deliver
 
 @pytest.fixture
 def hub(tmp_path):
-    cfg = {"limits": {"user_cooldown_s": 0, "yield_hop_s": 2, "yield_jitter_s": 2}}
+    cfg = {"limits": {"user_cooldown_s": 0, "yield_hop_s": 2, "yield_jitter_s": 2,
+                      "max_packet_bytes": 255}}
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     h = Hub(tmp_path / "config.json", tmp_path)
     h.client = FakeClient()

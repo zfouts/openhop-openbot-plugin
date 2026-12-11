@@ -161,6 +161,7 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
 
     _validate_moderation(cfg, problems)
     _validate_notify(cfg, problems)
+    _validate_discovery(cfg, problems)
 
     from .mesh.etiquette import LIMITS
     for key, (default, lo, hi) in LIMITS.items():
@@ -338,6 +339,42 @@ def _validate_moderation(cfg: Dict[str, Any], problems: List[str]) -> None:
         seen.add(chan_norm(ch))
         nudges.append(rule)
     cfg["nudges"] = nudges
+
+
+def _validate_discovery(cfg: Dict[str, Any], problems: List[str]) -> None:
+    """discovery: enabled, corescope (bools), admins (hex keys of 12+ digits),
+    names (hashtag channel names). Bad entries are reported and dropped."""
+    from .mesh.discovery import valid_name
+
+    d = cfg.get("discovery")
+    if not isinstance(d, dict):
+        if d is not None:
+            problems.append("discovery must be an object; using the defaults")
+        d = {}
+    out: Dict[str, Any] = {}
+    for key in ("enabled", "corescope"):
+        v = d.get(key, True)
+        if not isinstance(v, bool):
+            problems.append(f"discovery.{key} must be true or false (got {v!r}); using true")
+            v = True
+        out[key] = v
+    admins = []
+    for a in _str_list(d.get("admins")):
+        a = a.lower()
+        if len(a) >= 12 and len(a) <= 64 and all(c in "0123456789abcdef" for c in a):
+            admins.append(a)
+        else:
+            problems.append(f"discovery.admins: {a!r} is not a public key (hex, 12+ digits); "
+                            "skipped")
+    out["admins"] = admins
+    names = []
+    for n in _str_list(d.get("names")):
+        if valid_name(n):
+            names.append(valid_name(n))
+        else:
+            problems.append(f"discovery.names: {n!r} is not a channel name (#name); skipped")
+    out["names"] = names
+    cfg["discovery"] = out
 
 
 def _validate_notify(cfg: Dict[str, Any], problems: List[str]) -> None:

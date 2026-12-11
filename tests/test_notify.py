@@ -199,7 +199,8 @@ def test_notify_config_is_validated():
     n = cfg["notify"]
     assert n["targets"] == [{"kind": "channel", "channel": "#ops", "region": "#tx-dfw"},
                             {"kind": "dm", "pubkey": ADMIN, "name": "zach"}]
-    assert n["events"] == {"update": True, "ignored": False, "started": False, "problems": False}
+    assert n["events"] == {"update": True, "ignored": False, "started": False, "problems": False,
+                           "channels": False}
     assert n["max_per_hour"] == 6
     text = " ".join(problems)
     for needle in ("Public", "no channel", "abcd", "carrier-pigeon", "max_per_hour",
@@ -210,7 +211,8 @@ def test_notify_config_is_validated():
 def test_notify_ships_off():
     from openhop_openbot.config import defaults
     assert defaults()["notify"] == {"targets": [], "events": {"update": False, "ignored": False,
-                                                              "started": False, "problems": False},
+                                                              "started": False, "problems": False,
+                                                              "channels": False},
                                     "max_per_hour": 6}
 
 

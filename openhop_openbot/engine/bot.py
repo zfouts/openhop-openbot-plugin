@@ -79,6 +79,7 @@ class Engine:
         self.geocoder = geocoder
         self.corescope = corescope
         self.shortener = shortener
+        self.discovery = None           # mesh/discovery.py, set by the hub
         # live node facts the hub keeps current: name, self_pos, started_at
         self.node = node if node is not None else {}
         self._bans_src: Any = None
@@ -270,6 +271,7 @@ class Engine:
             "geocoder": self.geocoder,
             "corescope": self.corescope,
             "shortener": self.shortener,
+            "discovery": self.discovery,
             "self_pubkey": self.node.get("pubkey"),
             "cfg": self.cfg,
             "commands": self.commands(),
@@ -343,7 +345,7 @@ class Engine:
 
         limit = self.text_budget(req)
         ctx = self.context(req, args=req.text[len(trig):].strip(), max_bytes=limit,
-                           part_bytes=self.part_bytes(req))
+                           part_bytes=self.part_bytes(req), dry_run=dry_run)
         reply = render(str(cmd.get("reply") or ""), ctx, BUILTINS, limit=limit)
         if not reply:
             # declined: give the cooldowns back so the next try can answer

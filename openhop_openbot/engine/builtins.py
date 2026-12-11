@@ -543,6 +543,51 @@ def _ctx(key: str, default: str = ""):
     return fn
 
 
+def _channel_admin(ctx) -> bool:
+    """A DM from a key in ``discovery.admins``. Only a DM counts: anyone can
+    take an admin's name on a channel, not their key."""
+    prefix = bytes(ctx.get("sender_prefix") or b"").hex()
+    if ctx.get("channel") != "dm" or len(prefix) < 12:
+        return False
+    admins = ((ctx.get("cfg") or {}).get("discovery") or {}).get("admins") or []
+    return any(str(a).lower().startswith(prefix) for a in admins)
+
+
+def fn_channels(ctx, arg):
+    """`!channel`: hashtag channels heard nearby. `!channel add #name` (anyone)
+    and `!channel del #name` (admins, by DM). See mesh/discovery.py."""
+    d = ctx.get("discovery")
+    if d is None or not d.enabled:
+        return "channel discovery is off"
+    words = _arg(ctx, arg).split()
+    if not words:
+        rows, private = d.listing()
+        if not rows and not private:
+            return "no channels heard yet"
+        items = ["%s %d" % (r["name"], r["day"]) for r in rows]
+        if private:
+            items.append("+%d private" % private)
+        return "channels 24h: " + ", ".join(items)
+    verb, name = words[0].lower(), (words[1] if len(words) > 1 else "")
+    admin, dry = _channel_admin(ctx), bool(ctx.get("dry_run"))
+    if verb == "add":
+        status, name, n = d.suggest(name, "onair", by=str(ctx.get("sender") or ""),
+                                    admin=admin, dry=dry)
+        return {
+            "listed": ("%s: would list it, %d heard" if dry else "%s: listed, %d heard") % (name, n),
+            "already": "%s: already listed" % name,
+            "shown": "%s: %s" % (name, "would show it" if dry else "shown"),
+            "pending": "%s: not heard yet, will list it when I do" % name,
+        }.get(status, "%s: not a channel name" % name)
+    if verb in ("del", "hide", "rm"):
+        if not admin:
+            return "admins only, by DM"
+        if dry:
+            return "%s: would hide it" % name
+        return "%s: %s" % (name, "hidden" if d.hide(name) else "not listed")
+    return "!channel, !channel add #name, !channel del #name"
+
+
 def fn_region_tag(ctx, arg):
     r = ctx.get("region") or ""
     return " [%s]" % r if r.startswith(("#", "$")) else ""
@@ -590,6 +635,7 @@ BUILTINS = {
     "about": fn_about,
     "region_check": fn_region_check,
     "me": fn_me,
+    "channels": fn_channels,
 }
 
 HELP = {
@@ -635,6 +681,8 @@ HELP = {
     "about": "What this bot is: OpenBot version, uptime, the help command and a link"
              " to the repository",
     "region_check": "Whether the request carried a region, as the radio heard it (!region)",
+    "channels": "Hashtag channels heard nearby, busiest first (!channel); 'add #name' tries"
+                " a name (anyone), 'del #name' hides one (discovery admins, by DM)",
     "me": "What this bot knows about the sender: this message's hops and SNR, their"
           " adverts, distance, and messages in 24h (!me)",
 }

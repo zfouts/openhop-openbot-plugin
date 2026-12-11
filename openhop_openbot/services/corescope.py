@@ -298,6 +298,28 @@ class CoreScope:
         out.sort(key=lambda r: (-r["packets"], -r["repeaters"], r["name"]))
         return {"regions": out[:MAX_REGIONS], "partial": partial}
 
+    def channel_names(self) -> List[str]:
+        """The hashtag channel names CoreScope has decoded (``GET /api/channels``),
+        for channel discovery. CoreScope answers with an empty list while it
+        is still loading, so an empty answer raises CoreScopeError like a
+        failure does, to be tried again later."""
+        from ..mesh.discovery import valid_name
+
+        status, data = self._fetch("/api/channels")
+        rows = data.get("channels") if isinstance(data, dict) else None
+        if status != 200 or not isinstance(rows, list):
+            err = data.get("error") if isinstance(data, dict) else None
+            raise CoreScopeError("channel list: HTTP %s %s" % (status, err or "unexpected response"))
+        names, seen = [], set()
+        for row in rows:
+            name = valid_name(row.get("name")) if isinstance(row, dict) else None
+            if name is not None and name not in seen:
+                seen.add(name)
+                names.append(name)
+        if not rows:
+            raise CoreScopeError("channel list: empty (CoreScope may still be loading)")
+        return names
+
     def _fetch(self, path: str, timeout: float = TIMEOUT_S) -> Tuple[int, Any]:
         headers = {"User-Agent": self.user_agent, "Accept": "application/json"}
         try:
