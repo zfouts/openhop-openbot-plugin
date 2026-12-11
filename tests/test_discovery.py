@@ -215,3 +215,23 @@ def test_garbage_payloads_are_ignored():
     d.heard(pkt(), b"", NOW)
     d.heard(pkt(), b"\x01\x02", NOW)
     assert d.summary(NOW)["samples"] == 0
+
+
+def test_public_is_listed_by_its_well_known_key():
+    d = make()
+    secret = os.urandom(16)
+    d.set_known({}, public=secret)
+    hear(d, "Public", secret=secret)
+    rows, private = d.listing(NOW)
+    assert [(r["name"], r["source"]) for r in rows] == [("Public", "public")] and private == 0
+
+
+def test_summary_includes_slots_and_hidden():
+    d = make()
+    d.set_known({"#bot": hashtag_secret("#bot")})
+    hear(d, "#bot")
+    hear(d, "#houston")
+    d.suggest("#houston", "onair", now=NOW)
+    d.hide("#houston")
+    got = {(c["name"], c["source"], c["hidden"]) for c in d.summary(NOW)["channels"]}
+    assert got == {("#bot", "slot", False), ("#houston", "onair", True)}

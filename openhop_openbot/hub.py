@@ -900,7 +900,10 @@ class Hub:
             name = str(slot.get("name") or "")
             if secret and name:
                 known[name] = secret
-        self.discovery.set_known(known)
+        public = None
+        with contextlib.suppress(Exception):
+            public = _public_secret()
+        self.discovery.set_known(known, public=public)
 
     def _announce_channels(self) -> None:
         """Tell the operator about channels discovery just confirmed (once each)."""

@@ -1757,7 +1757,7 @@ function tabNodes() {
 }
 
 // ---------------------------------------------------------------- tab: channels
-const CHANNEL_SRC = { slot: 'bot slot', builtin: 'common name', operator: 'your list', page: 'added here', corescope: 'CoreScope', chat: 'seen in chat', onair: 'suggested on air' };
+const CHANNEL_SRC = { public: 'well-known key', slot: 'bot slot', builtin: 'common name', operator: 'your list', page: 'added here', corescope: 'CoreScope', chat: 'seen in chat', onair: 'suggested on air' };
 function tabChannels() {
   const d = cfg.discovery;
   const contacts = () => (rt && Array.isArray(rt.contacts) ? rt.contacts : []);
@@ -1799,7 +1799,7 @@ function tabChannels() {
           h('td', { class: 'mono', text: r.name + (r.hidden ? ' (hidden)' : '') }), h('td', { class: 'num', text: r.day }), h('td', { class: 'num', text: r.week }),
           h('td', { text: (CHANNEL_SRC[r.source] || r.source) + (r.added_by ? ' (' + r.added_by + ')' : '') }),
           h('td', { text: r.first_heard ? ago(r.first_heard) : '' }), h('td', { text: r.last_heard ? ago(r.last_heard) : '' }),
-          h('td', {}, h('button', { type: 'button', class: 'sm', text: r.hidden ? 'Show' : 'Hide', 'aria-label': (r.hidden ? 'Show ' : 'Hide ') + r.name, onclick: () => act(r.hidden ? 'channel_show' : 'channel_hide', r.name) })))))))
+          h('td', {}, r.source === 'slot' || r.source === 'public' ? null : h('button', { type: 'button', class: 'sm', text: r.hidden ? 'Show' : 'Hide', 'aria-label': (r.hidden ? 'Show ' : 'Hide ') + r.name, onclick: () => act(r.hidden ? 'channel_show' : 'channel_hide', r.name) })))))))
         : h('p', { class: 'muted', text: x.enabled === false ? 'Channel discovery is off.' : 'No channels found yet. They appear as the radio hears traffic on a channel whose name the bot has tried.' }),
       h('p', { class: 'hint', text: cs.enabled ? 'CoreScope names: ' + (cs.error ? 'failed (' + cs.error + ')' : cs.fetched_at ? cs.names + ' names, fetched ' + ago(cs.fetched_at) : 'not fetched yet') : 'CoreScope names are off (or CoreScope is).' }, cs.enabled ? [' ', fetchBtn] : null));
   };

@@ -106,3 +106,11 @@ async def test_disabled_listens_to_nothing(hub, tmp_path):
     hub._reload_config()
     await heard(hub, "#mine")
     assert hub.discovery.listing()[0] == []
+
+
+async def test_public_traffic_is_public_not_private(hub):
+    from openhop_openbot.hub import _public_secret
+    raw, _ = grp_frame("x: hi", channel="Public", real=True, secret=_public_secret())
+    await hub._on_raw_frame(raw, 5.0, -90)
+    rows, private = hub.discovery.listing()
+    assert [r["name"] for r in rows] == ["Public"] and private == 0

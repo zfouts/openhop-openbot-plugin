@@ -106,13 +106,16 @@ class Discovery:
             self._static = static
             self._reindex()
 
-    def set_known(self, channels: Mapping[str, bytes]) -> None:
-        """The bot's own slots, name -> key. A hashtag slot is listed as a
-        channel; one with any other key is counted as private."""
+    def set_known(self, channels: Mapping[str, bytes], public: Optional[bytes] = None) -> None:
+        """The bot's own slots, name -> key, and Public's well-known key. A
+        hashtag slot and Public are listed; a slot with any other key is
+        counted as private."""
         with self._lock:
             known = {}
+            if public:
+                known["Public"] = (bytes(public), channel_hash_byte(bytes(public)), "Public")
             for name, secret in channels.items():
-                if not secret:
+                if not secret or (public and bytes(secret) == bytes(public)):
                     continue
                 public = bool(valid_name(name)) and bytes(secret) == hashtag_secret(name)
                 known[name] = (bytes(secret), channel_hash_byte(bytes(secret)),
@@ -296,7 +299,8 @@ class Discovery:
             for name, (_, _, key) in self._known.items():
                 day, week = counts.get(key, (0, 0))
                 if key == name and name not in self._found and week > 0:
-                    rows.append({"name": name, "source": "slot", "added_by": "",
+                    rows.append({"name": name, "source": "public" if name == "Public" else "slot",
+                                 "added_by": "",
                                  "first_heard": None, "last_heard": None,
                                  "day": day, "week": week})
         rows.sort(key=lambda r: (-r["day"], -r["week"], r["name"]))
@@ -313,9 +317,11 @@ class Discovery:
                       "hidden": f["hidden"], "day": counts.get(n, (0, 0))[0],
                       "week": counts.get(n, (0, 0))[1]} for n, f in self._found.items()]
             n_cands = len(set(self._cands) | set(self._static))
+        listed, private = self.listing(now)
+        chans += [dict(r, hidden=False) for r in listed if r["source"] in ("slot", "public")]
         chans.sort(key=lambda r: (-r["day"], -r["week"], r["name"]))
         return {"enabled": self.enabled, "channels": chans,
-                "private_7d": self.listing(now)[1], "candidates": n_cands,
+                "private_7d": private, "candidates": n_cands,
                 "samples": self.store.chan_sample_count()}
 
     def prune(self, now: Optional[float] = None) -> None:
