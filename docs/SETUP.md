@@ -284,7 +284,8 @@ OpenBot 1.3.0: MeshCore command bot for openHop Repeater. Up 3d04h. !help for co
 ```
 
 It names your help command's trigger, or leaves that part out when no
-enabled command uses `{help}`.
+enabled command uses `{help}`. `!version` answers with just the version
+(`openbot 2.0.0`).
 
 ## `!region`
 
@@ -317,7 +318,9 @@ newest one's); by DM it finds you by your key.
 
 New installs have `!about`, `!region` and `!me`. If your saved commands came
 from an older version, the Commands tab shows an **Add** button for whichever
-are missing; click it, then save.
+are missing; click it, then save. Built-in commands newer than 1.9.0
+(`!version`, `!channel`) are added to an older config by themselves, once; one
+you delete stays deleted.
 
 ## Usage
 

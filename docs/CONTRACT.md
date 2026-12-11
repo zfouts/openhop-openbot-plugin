@@ -145,8 +145,8 @@ matched trigger or alias is `{args}`.
 
 `yield` (`true`, `false`, or `null`/absent for the default) makes a channel
 reply stand down for another bot; see Sending below. The default is `false`
-for `path`, `ping`, `mpath`, `me`, `region`, `about` and `stats`, whose
-answers depend on this bot's location or its own counts, and `true` for
+for `path`, `ping`, `mpath`, `me`, `region`, `about`, `stats`, `channel` and
+`version`, whose answers depend on this bot's location or its own counts, and `true` for
 every other id, custom commands included. Anything else is reported in
 `config_problems` and treated as the default.
 

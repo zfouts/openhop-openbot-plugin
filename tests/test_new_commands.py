@@ -12,7 +12,7 @@ def ids(cfg):
 def test_an_old_config_gets_commands_added_since_1_9_0():
     old = {"commands": [{"id": "ping", "trigger": "!ping", "reply": "pong"}]}
     cfg, added = offer_new_commands(old, defaults())
-    assert added == ["channel"] and ids(cfg) == ["ping", "channel"]
+    assert added == ["version", "channel"] and ids(cfg) == ["ping", "version", "channel"]
     assert set(cfg["commands_offered"]) == {c["id"] for c in defaults()["commands"]}
 
 
@@ -24,7 +24,7 @@ def test_a_deleted_built_in_stays_deleted():
 
 def test_a_command_with_the_same_id_is_not_doubled():
     cfg, added = offer_new_commands({"commands": [{"id": "channel", "trigger": "!ch"}]}, defaults())
-    assert added == [] and ids(cfg) == ["channel"]
+    assert added == ["version"] and ids(cfg) == ["channel", "version"]
 
 
 def test_baseline_is_the_1_9_0_set():
@@ -35,7 +35,7 @@ def test_load_applies_it(tmp_path):
     p = tmp_path / "config.json"
     p.write_text(json.dumps({"commands": [{"id": "ping", "trigger": "!ping", "reply": "pong"}]}))
     cfg, problems = load(p)
-    assert ids(cfg) == ["ping", "channel"] and not problems
+    assert ids(cfg) == ["ping", "version", "channel"] and not problems
     assert "channel" in cfg["commands_offered"]
 
 

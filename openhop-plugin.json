@@ -172,6 +172,17 @@
           "cooldown_s": 30
         },
         {
+          "id": "version",
+          "enabled": true,
+          "trigger": "!version",
+          "description": "The OpenBot version this bot runs",
+          "reply": "{version}",
+          "channels": [],
+          "regions": [],
+          "dm": null,
+          "cooldown_s": 30
+        },
+        {
           "id": "region",
           "enabled": true,
           "trigger": "!region",

@@ -18,8 +18,10 @@ repeater, with no server.
 | `!wx <place>` | Weather forecast (off by default) |
 | `!help` | The list of commands |
 | `!about` | What the bot is and the version it runs |
+| `!version` | Just the version: `openbot 2.0.0` |
 | `!region` | Whether your message carried a region, as the bot heard it |
 | `!me` | What the bot knows about you: this message's hops and SNR, your adverts, distance |
+| `!channel` | Hashtag channels active nearby (`add #name` to suggest one) |
 
 You can switch each one on or off and add your own commands from the
 plugin's page in the openHop web UI.
