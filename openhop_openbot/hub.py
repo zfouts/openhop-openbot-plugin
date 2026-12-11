@@ -65,6 +65,7 @@ from .mesh.frames import (
     hashtag_secret,
     region_key,
 )
+from .mesh.discovery import Discovery, tags
 from .mesh.etiquette import HOUR_S, Etiquette, command_yields, mentions, name_key
 from .mesh.regionwatch import RegionWatch
 from .mesh.txqueue import EXTRA_GAP_S, TxJob, TxQueue
@@ -102,6 +103,13 @@ CS_REGIONS_EVERY_S = 6 * 3600
 CS_REGIONS_RETRY_S = 15 * 60
 CS_REGIONS_TICK_S = 60.0
 CS_REGIONS_MAX = 200
+# CoreScope's channel names, for channel discovery (mesh/discovery.py).
+CS_NAMES_EVERY_S = 6 * 3600
+CS_NAMES_RETRY_S = 15 * 60
+# Why a channel was a candidate, for the new-channel notification.
+CHANNEL_SOURCES = {"chat": "seen in chat", "corescope": "from CoreScope",
+                   "operator": "your list", "builtin": "a common name",
+                   "page": "added on the page"}
 # Operator notifications (engine/notify.py).
 UPDATE_EVERY_S = 6 * 3600
 UPDATE_RETRY_S = 3600           # after a failed check
@@ -162,6 +170,12 @@ class Hub:
         self._cs_last: Optional[tuple] = None             # (ok, result or error) of the last one
         self.node: Dict[str, Any] = {"started_at": self.started_at}
         self.engine = Engine(self.cfg, self.store, node=self.node)
+        self.discovery = Discovery(self.store)
+        self.engine.discovery = self.discovery
+        self._configure_discovery()
+        self._known_sig: Any = None
+        self.cs_names: Dict[str, Any] = {"attempt_at": None, "fetched_at": None,
+                                         "error": None, "names": 0}
         self.user_agent = "openhop-openbot/%s" % __version__
         self._build_services()
 
@@ -262,6 +276,7 @@ class Hub:
                             "page." % (len(new), "" if len(new) == 1 else "s"),
                             key="config", every_s=PROBLEM_EVERY_S)
             self._rebuild_regions()
+            self._configure_discovery()
             limits = cfg.get("limits") or {}
             self.tx.gap_s = float(limits.get("tx_gap_s", 2.5))
             self.tx.max_per_min = int(limits.get("tx_max_per_min", 8))
@@ -494,6 +509,7 @@ class Hub:
             asyncio.create_task(self._maintenance_loop(), name="maintenance"),
             asyncio.create_task(self._corescope_loop(), name="corescope-regions"),
             asyncio.create_task(self._update_loop(), name="update-check"),
+            asyncio.create_task(self._discovery_loop(), name="channel-discovery"),
         ]
         try:
             await self._stop.wait()
@@ -655,6 +671,14 @@ class Hub:
         own = hdr is not None and self._is_own(hdr, adv)
         if not own:
             self.etiquette.heard(time.monotonic())
+        if frame is not None and frame.type == PAYLOAD_TYPE_GRP_TXT and not own \
+                and self.discovery.enabled:
+            try:
+                self._sync_known_channels()
+                self.discovery.heard(frame.hash, frame.hdr.get("payload") or b"")
+            except Exception as exc:
+                logger.warning("channel discovery failed: %s", exc, exc_info=True)
+            self._announce_channels()
         if hdr is not None and hdr.get("transport_codes") and not own:
             try:
                 self.regionwatch.observe(hdr)      # runtime.json picks it up on its heartbeat
@@ -713,6 +737,11 @@ class Hub:
         if not req.is_dm and not self._is_me(req.sender):
             for name in mentions(req.text):
                 self.etiquette.answered(req.channel_idx, name, req.sender, asked_at)
+            if self.discovery.enabled and not cmd:      # a command's #name is its own
+                for tag in tags(req.text):
+                    with contextlib.suppress(Exception):
+                        self.discovery.suggest(tag, "chat", by=req.sender)
+                self._announce_channels()
             self.store.count_traffic(req.channel, req.scope, req.heard_at)
             # Someone asking !region gets that answer, not an unprompted one as well.
             if not (cmd and "{region_check" in str(cmd.get("reply") or "")):
@@ -724,6 +753,7 @@ class Hub:
         self.log_activity("rx", channel=req.channel, region=req.region, sender=req.sender,
                           text=req.text)
         result = await asyncio.to_thread(self.engine.handle, req)
+        self._announce_channels()           # !channel add may have found one
         if result.auto_banned:
             self.log_activity("ban", channel=req.channel, region=req.region,
                               sender=req.sender, detail=result.reason)
@@ -848,6 +878,91 @@ class Hub:
         self.log_activity("reply", channel=req.channel, region=req.region, sender=req.sender,
                           text=job.text, detail="resend %d/%d" % (n, total))
         return True
+
+    # --------------------------------------------------- channel discovery --
+
+    def _configure_discovery(self) -> None:
+        d = self.cfg.get("discovery") or {}
+        self.discovery.configure(enabled=d.get("enabled", True) is not False,
+                                 names=d.get("names") or [],
+                                 regions=self.cfg.get("regions") or [])
+
+    def _sync_known_channels(self) -> None:
+        """Tell discovery the bot's own slots and their keys, when they change."""
+        sig = (tuple(sorted((i, str(s.get("name") or "")) for i, s in self.slots.items())),
+               tuple(sorted(self.channel_secrets.items())))
+        if sig == self._known_sig:
+            return
+        self._known_sig = sig
+        known = {}
+        for idx, slot in self.slots.items():
+            secret = self._secret_for(idx)
+            name = str(slot.get("name") or "")
+            if secret and name:
+                known[name] = secret
+        self.discovery.set_known(known)
+
+    def _announce_channels(self) -> None:
+        """Tell the operator about channels discovery just confirmed (once each)."""
+        try:
+            new = self.discovery.take_new()
+        except Exception as exc:
+            logger.error("channel discovery notices failed: %s", exc, exc_info=True)
+            return
+        for name, source, by in new:
+            if source == "onair":
+                why = "suggested by %s" % by if by else "suggested on air"
+            else:
+                why = CHANNEL_SOURCES.get(source, source)
+            logger.info("channel discovered: %s (%s)", name, why)
+            self.log_activity("channel", channel=name, detail=why)
+            self.notify("channels", "New channel heard nearby: %s (%s)" % (name, why), key=name)
+
+    def _cs_names_client(self) -> Any:
+        d = self.cfg.get("discovery") or {}
+        if not self.discovery.enabled or d.get("corescope") is False:
+            return None
+        return self.engine.corescope
+
+    async def refresh_channel_names(self, force: bool = True) -> Optional[Dict[str, Any]]:
+        """Fetch CoreScope's channel names and try each. ``{"names": n,
+        "listed": newly listed}``, None when not due (``force`` False).
+        Raises ValueError when off or the fetch fails (empty counts as failed:
+        CoreScope answers empty while loading)."""
+        cs = self._cs_names_client()
+        if cs is None:
+            raise ValueError("channel discovery or its CoreScope names are off, or CoreScope is")
+        now = time.time()
+        at = self.cs_names.get("attempt_at")
+        wait = CS_NAMES_RETRY_S if self.cs_names.get("error") else CS_NAMES_EVERY_S
+        if not force and at is not None and 0 <= now - at < wait:
+            return None
+        self.cs_names["attempt_at"] = now
+        try:
+            names = await asyncio.to_thread(cs.channel_names)
+        except Exception as exc:
+            self.cs_names.update(error=str(exc) or type(exc).__name__)
+            logger.warning("CoreScope channel names failed: %s", exc)
+            self._dirty.set()
+            raise ValueError("CoreScope channel names failed: %s" % exc) from exc
+        listed = await asyncio.to_thread(self.discovery.suggest_many, names, "corescope")
+        self.cs_names.update(fetched_at=now, error=None, names=len(names))
+        logger.info("CoreScope knows %d channel names; %d newly listed", len(names), listed)
+        self._announce_channels()
+        self._dirty.set()
+        return {"names": len(names), "listed": listed}
+
+    async def _discovery_loop(self) -> None:
+        while not self._stop.is_set():
+            if self._cs_names_client() is not None:
+                try:
+                    await self.refresh_channel_names(force=False)
+                except ValueError:
+                    pass                    # logged and recorded
+                except Exception as exc:
+                    logger.error("CoreScope channel names failed: %s", exc, exc_info=True)
+            if await self._sleep(CS_REGIONS_TICK_S):
+                return
 
     def _reply_job(self, req: Request, cid: str, text: str, delay_s: float = 0.0,
                    kind: str = "reply") -> TxJob:
@@ -1308,6 +1423,8 @@ class Hub:
                 await self._refresh_contacts()
             with contextlib.suppress(Exception):
                 self.store.prune()
+            with contextlib.suppress(Exception):
+                self.discovery.prune()
 
     # ----------------------------------------------------------- mailbox ----
 
@@ -1390,6 +1507,21 @@ class Hub:
                 raise ValueError("give a name to test")
             return {"name": name,
                     "banned": await asyncio.to_thread(self.engine.ban_reason, name)}
+        if action == "channel_add":
+            status, name, n = await asyncio.to_thread(
+                self.discovery.suggest, args.get("name"), "page", "", None, True)
+            if status == "invalid":
+                raise ValueError("%r is not a channel name (#name)" % name)
+            self._announce_channels()
+            self._dirty.set()
+            return {"status": status, "name": name, "heard": n}
+        if action in ("channel_hide", "channel_show"):
+            fn = self.discovery.hide if action == "channel_hide" else self.discovery.show
+            ok = await asyncio.to_thread(fn, args.get("name"))
+            self._dirty.set()
+            return {"ok": ok, "name": str(args.get("name") or "")}
+        if action == "channel_names":
+            return await self.refresh_channel_names(force=True)
         if action == "unban":
             sender = sender_key(args.get("sender"))
             if not sender:
@@ -1476,6 +1608,9 @@ class Hub:
             "channels": [{"idx": i, **s} for i, s in sorted(self.slots.items())],
             "regions_seen": dict(self.regions_seen),
             "regions": self._regions_runtime(),
+            "discovery": {**self.discovery.summary(),
+                          "corescope": {"enabled": self._cs_names_client() is not None,
+                                        **self.cs_names}},
             "activity": list(self.activity),
             "roster": {"nodes": counts["nodes"], "repeaters": counts["repeaters"],
                        "recent": recent},
