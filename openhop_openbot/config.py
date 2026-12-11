@@ -162,6 +162,13 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     _validate_moderation(cfg, problems)
     _validate_notify(cfg, problems)
     _validate_discovery(cfg, problems)
+    up = cfg.get("updates")
+    up = up if isinstance(up, dict) else {}
+    auto = up.get("auto", False)
+    if not isinstance(auto, bool):
+        problems.append(f"updates.auto must be true or false (got {auto!r}); using false")
+        auto = False
+    cfg["updates"] = {"auto": auto}
     act = cfg.get("active", True)
     if not isinstance(act, bool):
         problems.append(f"active must be true or false (got {act!r}); using true")

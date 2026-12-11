@@ -32,6 +32,7 @@ const DEFAULTS = {
   weather: { units: 'auto', default_country: 'us', contact: '' },
   corescope: { enabled: false, base_url: '', regions: true, shortener: 'v.gd', shortener_url: '', shortener_key: '', mpath_wait_s: 30 },
   discovery: { enabled: true, admins: [], names: [], corescope: true },
+  updates: { auto: false },
   notify: { targets: [], events: { update: false, ignored: false, started: false, problems: false, channels: false }, max_per_hour: 6 },
 };
 
@@ -621,7 +622,9 @@ function updNotice() {
 function updCard(box) {
   const i = upd.info || {};
   const running = runningVersion();
-  const sig = JSON.stringify([upd, run && run.phase, running]);
+  const auto = cfg && cfg.updates && cfg.updates.auto === true;
+  const ast = (rt && rt.update && rt.update.auto_state) || null;
+  const sig = JSON.stringify([upd, run && run.phase, running, auto, ast]);
   paint(box, sig, () => {
     const pill = (t, c) => h('span', { class: 'pill ' + (c || ''), text: t });
     const latest = i.latestVersion ? (i.releaseTag || 'v' + i.latestVersion) : null;
@@ -657,6 +660,11 @@ function updCard(box) {
       kv([['Running', running ? 'v' + running : null], ['Latest release', latest], ['Checked', upd.at ? clock(upd.at) : null]]),
       hint ? h('p', { class: 'hint', style: 'margin-top:8px', text: hint }) : null,
       notes,
+      h('div', { style: 'margin-top:8px' }, check('Install new releases automatically', cfg.updates, 'auto', { onchange: () => paint(box, '', () => {}) })),
+      h('p', { class: 'hint', text: auto
+        ? 'The bot checks GitHub every 6 hours. A new release is downloaded, its SHA-256 checked against the checksums GitHub publishes, and only then installed and restarted. Save to apply.'
+        : 'Off: you update with the button. On: the bot installs new releases itself, after checking their SHA-256.' }),
+      ast ? h('p', { class: 'small ' + (ast.state === 'failed' ? 'bad' : 'muted'), text: 'Automatic update to v' + ast.version + ': ' + ast.state + (ast.error ? ' (' + ast.error + ')' : '') + (ast.at ? ', ' + ago(ast.at) : '') }) : null,
       h('div', { class: 'row', style: 'margin-top:8px' },
         updAvailable() && !updRunning() ? h('button', { type: 'button', class: 'primary', text: 'Update to v' + i.latestVersion, onclick: startUpdate }) : null,
         url ? h('a', { href: url, target: '_blank', rel: 'noopener', text: 'Release notes' }) : null,

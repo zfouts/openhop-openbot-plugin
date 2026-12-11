@@ -670,6 +670,26 @@ again**, and every six hours while it stays open.
   repository, over HTTPS. It checks the plugin id, not a checksum.
 - The repository must be public: openHop calls GitHub without signing in.
 
+### Automatic updates (off by default)
+
+Tick **Install new releases automatically** on the Updates card and save.
+The bot then checks GitHub itself every 6 hours (1 hour after a failed
+check). When a newer full release is out it:
+
+1. downloads the release's wheel from GitHub into its data folder
+   (`data/updates/`);
+2. computes its SHA-256 and compares it with the digest GitHub publishes for
+   the file and with the release's `.whl.sha256` file. Every one that is
+   published must match, and at least one must be. Otherwise the wheel is
+   deleted, nothing is installed, and a `problems` notification says why;
+3. installs it and restarts through openHop's plugin manager (the
+   `plugin-manager.sock` socket openHop's own Plugins page uses), and sends
+   an `update` notification.
+
+Each version is tried once; a failed one is tried again an hour later. The
+card shows the last automatic update and how it went. With it off, nothing
+changes: the button above is how you update.
+
 **One-time step for a wheel install.** openHop only records which repository
 a plugin comes from when it installs it from its catalogue. After installing
 by uploading the wheel, the card says **Unavailable**. Record the repository

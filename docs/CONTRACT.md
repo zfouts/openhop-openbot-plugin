@@ -18,6 +18,20 @@ The shipped `config.default.json` is the complete schema. A saved config is
 deep-merged over it, so a partial config is valid. Lists replace, they do
 not merge.
 
+### Automatic updates
+
+```json
+"updates": {"auto": false}
+```
+
+On, the bot checks GitHub for a newer full release every 6 hours (1 hour
+after a failure), downloads its wheel, checks its SHA-256 against GitHub's
+asset digest and the release's `.whl.sha256` (every one published must match,
+at least one must exist), and only then installs it and restarts through
+openHop's plugin-manager socket. One try per version, again an hour after a
+failure, which also sends a `problems` notification. Off (the default), the
+page's update button, which uses openHop's updater, is the only way.
+
 ### Companion and on/off
 
 ```json
@@ -532,7 +546,9 @@ comes back as the action's error.
   "auto_bans": [{"sender": "bob", "since": 1731160000.0, "until": 1731246400.0,
                  "reason": "5 refusals by the per-sender cap in 600s"}],
   "update": {"running": "1.7.0", "latest": "1.7.0", "url": "https://github.com/...",
-             "available": false, "checked_at": 1731170000, "error": null},
+             "available": false, "checked_at": 1731170000, "error": null,
+             "auto_state": null | {"version": "1.8.0", "state": "downloading" | "installing"
+                                   | "restarting" | "failed", "error": null, "at": 1731170000}},
   "contacts": [{"name": "zach", "pubkey": "<64 hex>"}],
   "notify": {"sent": 3, "dropped": 0},
   "tx": {"airtime_hour_s": 4.2, "budget_s": 36, "yielded": 1, "capped": 0,

@@ -214,6 +214,9 @@
     "names": [],
     "corescope": true
   },
+  "updates": {
+    "auto": false
+  },
   "notify": {
     "targets": [],
     "events": {

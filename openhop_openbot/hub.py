@@ -73,6 +73,7 @@ from .services.geocode import Geocoder
 from .services.openmeteo import OpenMeteo
 from .services.corescope import CoreScope, CoreScopeError, region_name
 from .services.github import GitHubError, latest_release, newer, repository
+from .services.selfupdate import PluginManager, UpdateError, fetch_verified, manager_socket
 from .services.shortener import DEFAULT as DEFAULT_SHORTENER
 from .services.shortener import make_shortener
 from .store import Store
@@ -1396,9 +1397,14 @@ class Hub:
         return latest_release(repository(self.data_dir),
                               user_agent="openhop-openbot/%s" % __version__)
 
+    @property
+    def auto_update(self) -> bool:
+        return (self.cfg.get("updates") or {}).get("auto") is True
+
     def _update_due(self, now: Optional[float] = None) -> bool:
-        """Only while the operator wants update notices: off means no requests."""
-        if not self.notifier.wants("update"):
+        """Only while the operator wants update notices or automatic updates:
+        both off means no requests."""
+        if not self.notifier.wants("update") and not self.auto_update:
             return False
         at = self.update_info.get("checked_at")
         if not isinstance(at, (int, float)):
@@ -1427,6 +1433,10 @@ class Hub:
         info["url"] = latest.get("url") if latest else None
         info["available"] = bool(latest) and newer(latest["version"], __version__)
         self._dirty.set()
+        if info["available"] and self._auto_update_due(latest):
+            with contextlib.suppress(RuntimeError):         # no running loop (a test)
+                asyncio.get_running_loop()
+                asyncio.ensure_future(self._auto_update(latest))
         self._update_unsent = None
         if not info["available"] or self.notify_state.get("update_version") == info["latest"]:
             return
@@ -1441,6 +1451,45 @@ class Hub:
                 atomic_write_json(self.notify_state_path, self.notify_state)
             except OSError as exc:
                 logger.error("could not save notification state: %s", exc)
+
+    def _auto_update_due(self, latest: Optional[Dict[str, Any]]) -> bool:
+        """``updates.auto`` is on, and this version wasn't tried in the last hour."""
+        if not self.auto_update or not latest:
+            return False
+        st = self.update_info.get("auto_state") or {}
+        if st.get("version") != latest.get("version"):
+            return True
+        return st.get("state") == "failed" and time.time() - float(st.get("at") or 0) >= \
+            UPDATE_RETRY_S
+
+    async def _auto_update(self, latest: Dict[str, Any]) -> None:
+        """Download, verify (services/selfupdate.py), install, restart."""
+        version = str(latest.get("version"))
+        st = {"version": version, "state": "downloading", "error": None, "at": time.time()}
+        self.update_info["auto_state"] = st
+        self._dirty.set()
+        try:
+            path = await asyncio.to_thread(
+                fetch_verified, latest, self.data_dir / "updates")
+            st.update(state="installing", at=time.time())
+            logger.info("automatic update: installing %s (SHA-256 verified)", path.name)
+            self.log_activity("info", detail="updating to %s (SHA-256 verified)" % version)
+            self._write_runtime()
+            pm = PluginManager(manager_socket(self.data_dir))
+            await asyncio.to_thread(pm.call, "install", wheel_path=str(path))
+            st.update(state="restarting", at=time.time())
+            self._write_runtime()
+            self.notify("update", "OpenBot %s installed automatically (SHA-256 verified); "
+                        "restarting." % version)
+            await asyncio.to_thread(pm.call, "restart", id=PLUGIN_ID)
+        except (UpdateError, OSError) as exc:
+            st.update(state="failed", error=str(exc), at=time.time())
+            logger.error("automatic update to %s failed: %s", version, exc)
+            self.log_activity("error", detail="automatic update to %s failed: %s"
+                              % (version, exc))
+            self.notify("problems", "Automatic update to OpenBot %s failed: %s"
+                        % (version, exc), key="autoupdate", every_s=PROBLEM_EVERY_S)
+        self._dirty.set()
 
     async def _update_loop(self) -> None:
         if await self._sleep(UPDATE_FIRST_S):
