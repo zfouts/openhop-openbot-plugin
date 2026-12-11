@@ -21,12 +21,17 @@
     <button id="btn-save" type="button" class="primary" disabled>Save</button>
   </div>
 </header>
-<nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
-<div id="update" class="banner update" role="status" hidden></div>
-<div id="banner" class="banner" role="status" hidden></div>
-<div id="problems" class="problems" role="alert" hidden></div>
-<div id="auth" hidden></div>
-<main id="view" tabindex="-1"><p class="muted pad">Loading configuration...</p></main>
+<div class="shell">
+  <nav class="side" id="tabs" aria-label="Sections"></nav>
+  <div class="content">
+    <label class="navsel"><span class="lbl">Section</span><select id="navsel"></select></label>
+    <div id="update" class="banner update" role="status" hidden></div>
+    <div id="banner" class="banner" role="status" hidden></div>
+    <div id="problems" class="problems" role="alert" hidden></div>
+    <div id="auth" hidden></div>
+    <main id="view" tabindex="-1"><p class="muted pad">Loading configuration...</p></main>
+  </div>
+</div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <noscript><p class="pad">This console needs JavaScript.</p></noscript>
 <script src="app.js"></script>

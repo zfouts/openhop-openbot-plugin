@@ -1778,7 +1778,7 @@ class Hub:
             fn = self.discovery.hide if action == "channel_hide" else self.discovery.show
             ok = await asyncio.to_thread(fn, args.get("name"))
             self._dirty.set()
-            return {"ok": ok, "name": str(args.get("name") or "")}
+            return {"changed": ok, "name": str(args.get("name") or "")}
         if action == "channel_names":
             return await self.refresh_channel_names(force=True)
         if action == "unban":

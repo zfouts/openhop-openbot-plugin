@@ -531,7 +531,7 @@ result.
 | `backups` | | `{"backups": [{"id": "20261211-231500-123", "saved_at": 1797030900.1, "version": "2.0.0", "reason": "" \| "before update to 2.1.0", "config_changes": ["commands +version", "limits"]}]}`, newest first. |
 | `backup_get` | `id` | `{"id": "...", "config": {...}}`: that copy of `config.json`. |
 | `channel_add` | `name` | `{"status": "listed"\|"already"\|"shown"\|"pending", "name": "#name", "heard": n}`. Tries a channel name (and shows it if hidden). Error for a name that isn't one. |
-| `channel_hide`, `channel_show` | `name` | `{"ok": bool, "name": "#name"}`; `ok` is false when the channel isn't listed. |
+| `channel_hide`, `channel_show` | `name` | `{"changed": bool, "name": "#name"}`; `changed` is false when the channel isn't listed. |
 | `channel_names` | | `{"names": n, "listed": n}`. Fetches CoreScope's channel names now and tries them. Error when discovery, its CoreScope names or CoreScope are off, or the fetch fails. |
 
 `usage` reads the `usage` table in `openbot.db`: one row per request that

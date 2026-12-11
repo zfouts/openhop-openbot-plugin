@@ -72,9 +72,9 @@ async def test_on_air_add_notifies_with_who(hub):
 async def test_mailbox_actions(hub):
     await heard(hub, "#houston")
     assert (await hub.execute("channel_add", {"name": "#houston"}))["status"] == "listed"
-    assert (await hub.execute("channel_hide", {"name": "#houston"}))["ok"] is True
+    assert (await hub.execute("channel_hide", {"name": "#houston"}))["changed"] is True
     assert hub.discovery.listing()[0] == []
-    assert (await hub.execute("channel_show", {"name": "#houston"}))["ok"] is True
+    assert (await hub.execute("channel_show", {"name": "#houston"}))["changed"] is True
     with pytest.raises(ValueError):
         await hub.execute("channel_add", {"name": "nope"})
 

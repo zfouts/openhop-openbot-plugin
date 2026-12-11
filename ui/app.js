@@ -38,11 +38,15 @@ const DEFAULTS = {
 
 const validChan = (v) => /^#[A-Za-z0-9_-]{1,31}$/.test(String(v || '').trim());
 
-const TABS = [
-  ['status', 'Status'], ['commands', 'Commands'], ['scope', 'Scope & Regions'], ['moderation', 'Moderation'], ['announce', 'Announcements'], ['notify', 'Notifications'],
-  ['weather', 'Weather'], ['send', 'Send'], ['activity', 'Activity'], ['usage', 'Usage'], ['nodes', 'Nodes'], ['channels', 'Channels'],
-  ['corescope', 'CoreScope'], ['advanced', 'Advanced'],
+// Sections, grouped by what you come to do.
+const NAV = [
+  ['Monitor', [['status', 'Status'], ['activity', 'Activity'], ['usage', 'Usage'], ['nodes', 'Nodes']]],
+  ['Replies', [['commands', 'Commands'], ['announce', 'Announcements'], ['weather', 'Weather'], ['send', 'Send']]],
+  ['Mesh', [['scope', 'Scope & Regions'], ['channels', 'Channels'], ['corescope', 'CoreScope']]],
+  ['Safety', [['moderation', 'Moderation'], ['notify', 'Notifications']]],
+  ['System', [['advanced', 'Advanced']]],
 ];
+const TABS = NAV.flatMap(([, items]) => items);
 
 let cfg = null;          // working copy
 let savedStr = '';       // JSON of last loaded/saved config
@@ -719,16 +723,13 @@ function tabStatus() {
     const names = { '*': '* unscoped', '?': '? unknown', direct: 'direct' };
     body.replaceChildren(
       compBox,
-      h('div', { class: 'grid' },
-        h('div', { class: 'card' }, h('h3', { text: 'Companion' }),
-          h('p', {}, pill(empty ? 'no data' : s.companion || 'unknown', empty ? undefined : s.companion === 'connected')),
-          kv([['Host', cfg.companion.host + ':' + cfg.companion.port], ['Uptime', rt && rt.started_at ? dur(Date.now() / 1000 - rt.started_at) : '-'], ['Last update', rt && rt.timestamp ? ago(rt.timestamp) : '-']])),
+      h('div', { class: 'grid three' },
         h('div', { class: 'card' }, h('h3', { text: 'Node' }),
-          kv([['Name', s.node_name], ['Pubkey', s.pubkey], ['Position', s.latitude != null && s.longitude != null ? s.latitude + ', ' + s.longitude : null], ['Radio', s.radio ? radioLabel(s.radio) : null]])),
+          kv([['Name', s.node_name], ['Key', s.pubkey ? s.pubkey.slice(0, 8) + '…' + s.pubkey.slice(-8) : null], ['Position', s.latitude != null && s.longitude != null ? s.latitude + ', ' + s.longitude : null], ['Radio', s.radio ? radioLabel(s.radio) : null]])),
         h('div', { class: 'card' }, h('h3', { text: 'CoreScope' }),
           h('p', {}, pill(cfg.corescope.enabled ? 'on' : 'off', cfg.corescope.enabled ? true : undefined)),
-          h('p', { class: 'hint', text: cfg.corescope.enabled ? (cfg.corescope.base_url || 'No base URL set.') + ' · links via ' + shortenerLabel(cfg.corescope) + (hasMpath() ? ' · !mpath on' : '') + (cfg.corescope.regions !== false ? ' · region list on' : ' · region list off') : '!path replies with hop hashes only; !mpath is silent; no CoreScope region list.' }))),
-      updBox,
+          h('p', { class: 'hint', text: cfg.corescope.enabled ? (cfg.corescope.base_url || 'No base URL set.') + ' · links via ' + shortenerLabel(cfg.corescope) + (hasMpath() ? ' · !mpath on' : '') + (cfg.corescope.regions !== false ? ' · region list on' : ' · region list off') : '!path replies with hop hashes only; !mpath is silent; no CoreScope region list.' })),
+        updBox),
       airtimeCard(rt && rt.tx),
       h('div', { class: 'card' }, h('h3', { text: 'Counters' }),
         h('div', { class: 'counters' }, Object.entries(c).map(([k, v]) => h('div', { class: 'counter' }, h('b', { text: String(v) }), h('span', { text: k }))))),
@@ -1266,11 +1267,11 @@ function flagOn(obj, key, label) {
 function adminsCard() {
   const box = h('div', { class: 'stack' });
   const contacts = () => (rt && Array.isArray(rt.contacts) ? rt.contacts : []);
-  const pick = h('select', { 'aria-label': 'Add an admin from the companion\'s contacts' });
+  const pick = h('select', { 'aria-label': 'Add an admin from the companion\'s contacts', style: 'width:auto;max-width:260px' });
   const render = () => {
     pick.replaceChildren(h('option', { value: '', text: 'Add from contacts…' }),
       ...contacts().filter((c) => !cfg.admins.some((a) => a.pubkey === c.pubkey)).map((c) => h('option', { value: c.pubkey, text: c.name + ' (' + c.pubkey.slice(0, 8) + ')' })));
-    box.replaceChildren(cfg.admins.length ? h('div', { class: 'stack' }, cfg.admins.map((a, i) => h('div', { class: 'row' },
+    box.replaceChildren(cfg.admins.length ? h('div', { class: 'stack' }, cfg.admins.map((a, i) => h('div', { class: 'row', style: 'align-items:flex-end' },
       field('Name (on channels)', textIn(a, 'name', { ph: 'as it appears on channels' }), null, 'grow'),
       field('Public key (in DMs)', textIn(a, 'pubkey', { mono: true, ph: '64 hex digits' }), null, 'grow'),
       h('button', { type: 'button', class: 'sm danger', text: 'Remove', 'aria-label': 'Remove admin ' + (i + 1), onclick: () => { cfg.admins.splice(i, 1); changed(); render(); } }))))
@@ -1841,7 +1842,7 @@ function tabChannels() {
     const res = r && r.result;
     if (!res) return;
     if (!res.ok) { toast(res.error || 'Failed', true); return; }
-    const o = res.result;
+    const o = res;      // mailbox results are flat: {ok, status, name, heard}
     toast({ listed: o.name + ': listed, ' + o.heard + ' packets heard', already: o.name + ' is already listed', shown: o.name + ' is shown again', pending: o.name + ': not heard yet; it will be listed when it is' }[o.status] || o.status);
     addIn.value = '';
   } });
@@ -1851,7 +1852,7 @@ function tabChannels() {
     const r = await runAction('channel_names', {}, { timeout: 30000 });
     fetchBtn.disabled = false;
     const res = r && r.result;
-    if (res) toast(res.ok ? 'CoreScope knows ' + res.result.names + ' names; ' + res.result.listed + ' newly listed' : res.error, !res.ok);
+    if (res) toast(res.ok ? 'CoreScope knows ' + res.names + ' names; ' + res.listed + ' newly listed' : res.error, !res.ok);
   } });
   const refresh = () => {
     const ob = (rt && rt.openbots) || {};
@@ -1874,34 +1875,33 @@ function tabChannels() {
     const x = (rt && rt.discovery) || {};
     const rows = x.channels || [];
     const cs = x.corescope || {};
-    body.replaceChildren(
-      h('div', { class: 'row', style: 'margin-bottom:8px' },
+    body.replaceChildren(h('div', { class: 'card stack' },
+      h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Channels heard nearby' }), cs.enabled ? fetchBtn : null),
+      h('div', { class: 'row' },
         h('span', { class: 'pill', text: rows.filter((r) => !r.hidden).length + ' channels found' }),
         h('span', { class: 'pill', text: (x.private_7d ?? 0) + ' private or unknown (7 days)' }),
         h('span', { class: 'muted small', text: (x.candidates ?? 0) + ' names being tried, ' + (x.samples ?? 0) + ' packets kept to test them on' })),
-      rows.length ? h('div', { class: 'tablewrap card' }, h('table', {}, h('thead', {}, h('tr', {}, ['Channel', '24 h', '7 days', 'Found by', 'First heard', 'Last heard', ''].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '', text: t })))),
+      rows.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Channel', '24 h', '7 days', 'Found by', 'First heard', 'Last heard', ''].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '', text: t })))),
         h('tbody', {}, rows.map((r) => h('tr', { class: r.hidden ? 'muted' : '' },
           h('td', { class: 'mono', text: r.name + (r.hidden ? ' (hidden)' : '') }), h('td', { class: 'num', text: r.day }), h('td', { class: 'num', text: r.week }),
           h('td', { text: (CHANNEL_SRC[r.source] || r.source) + (r.added_by ? ' (' + r.added_by + ')' : '') }),
           h('td', { text: r.first_heard ? ago(r.first_heard) : '' }), h('td', { text: r.last_heard ? ago(r.last_heard) : '' }),
           h('td', {}, r.source === 'slot' || r.source === 'public' ? null : h('button', { type: 'button', class: 'sm', text: r.hidden ? 'Show' : 'Hide', 'aria-label': (r.hidden ? 'Show ' : 'Hide ') + r.name, onclick: () => act(r.hidden ? 'channel_show' : 'channel_hide', r.name) })))))))
         : h('p', { class: 'muted', text: x.enabled === false ? 'Channel discovery is off.' : 'No channels found yet. They appear as the radio hears traffic on a channel whose name the bot has tried.' }),
-      h('p', { class: 'hint', text: cs.enabled ? 'CoreScope names: ' + (cs.error ? 'failed (' + cs.error + ')' : cs.fetched_at ? cs.names + ' names, fetched ' + ago(cs.fetched_at) : 'not fetched yet') : 'CoreScope names are off (or CoreScope is).' }, cs.enabled ? [' ', fetchBtn] : null));
+      h('p', { class: 'hint', text: cs.enabled ? 'Names from CoreScope: ' + (cs.error ? 'failed (' + cs.error + ')' : cs.fetched_at ? cs.names + ', fetched ' + ago(cs.fetched_at) : 'not fetched yet') + '.' : 'CoreScope names are off (or CoreScope is).' })));
   };
   refresh();
   return { el: h('div', {},
-    h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Channels heard nearby' })),
     body,
     peersBox,
     h('div', { class: 'card stack' }, h('h2', { text: 'Try a name' }),
       h('p', { class: 'hint', text: 'Hashtag channels have a key anyone can work out from the name. The bot keeps a few packets from channels it does not know and lists a name once its key decrypts one. Nothing is said on air, and no message text is kept. Anyone can also send "!channel add #name".' }),
-      h('div', { class: 'row' }, addIn, addBtn)),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, addIn), addBtn)),
     h('div', { class: 'card stack' }, h('h2', { text: 'Discovery settings' }),
-      check('Find channels', d, 'enabled'), h('p', { class: 'hint', text: 'Listen for hashtag channels on traffic the radio hears.' }),
-      check('Try the channel names CoreScope knows', d, 'corescope'), h('p', { class: 'hint', text: 'Every 30 minutes, from CoreScope\'s channel list (needs CoreScope on). "!channel" also lists the ones CoreScope saw active in the last 24 hours.' }),
+      h('div', {}, check('Find channels', d, 'enabled'), h('p', { class: 'hint', text: 'Listen for hashtag channels on traffic the radio hears.' })),
+      h('div', {}, check('Try the channel names CoreScope knows', d, 'corescope'), h('p', { class: 'hint', text: 'Every 30 minutes, from CoreScope\'s channel list (needs CoreScope on). "!channel" also lists the ones CoreScope saw active in the last 24 hours.' })),
       field('Your names to try', chips(d.names, { ph: '#name, then Enter', aria: 'Add a channel name' }), 'Common names (#test, #bot, #weather...) and your regions are always tried, as are #tags people mention in chat.'),
-      field('Admins', chips(d.admins, { ph: 'Public key (hex), then Enter', aria: 'Add an admin key', suggest: () => contacts().map((c) => c.pubkey) }),
-        'Only these keys can hide a channel on air ("!channel del #name"), and only by DM: anyone can use an admin\'s name on a channel, not their key.' + (d.admins.length ? ' Now: ' + d.admins.map((a) => nameOf(a) || a.slice(0, 12)).join(', ') + '.' : ''))),
+      h('p', { class: 'hint', text: 'Hiding a channel on air ("!channel del #name") takes a DM from an admin: set admins on the Moderation tab.' + (d.admins.length ? ' These keys, set here before, can too: ' + d.admins.map((a) => nameOf(a) || a.slice(0, 12)).join(', ') + '.' : '') })),
   ), refresh };
 }
 
@@ -1918,7 +1918,7 @@ function backupsCard() {
     const res = r && r.result;
     if (!res) return null;
     if (!res.ok) { toast(res.error || 'Could not read the backup', true); return null; }
-    return res.result.config;
+    return res.config;
   };
   const restore = (b) => async () => {
     if (!confirm('Load the configuration saved ' + when(b.saved_at) + ' into the form?\n\nYour companion address stays as it is now. Nothing changes until you press Save.')) return;
@@ -1943,7 +1943,7 @@ function backupsCard() {
     const res = r && r.result;
     if (!res) return;
     if (!res.ok) { toast(res.error || 'Could not list backups', true); return; }
-    const rows = res.result.backups || [];
+    const rows = res.backups || [];
     list.replaceChildren(rows.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Saved', 'Version', 'What changed', ''].map((t) => h('th', { text: t })))),
       h('tbody', {}, rows.map((b) => h('tr', {}, h('td', { text: when(b.saved_at) }), h('td', { class: 'mono', text: b.version || '' }),
         h('td', { text: [b.reason, (b.config_changes || []).join(', ')].filter(Boolean).join(': ') }),
@@ -2123,7 +2123,10 @@ function companionCard(box) {
       h('div', { class: 'row' }, btn(on ? 'Turn off' : 'Turn on', toggle), btn('Rotate key', rotate), h('span', { class: 'grow' }), btn('Remove', remove, 'danger')),
       h('p', { class: 'hint', text: 'Turn off stops everything going out at once (queued replies included) but keeps listening. Rotate key gives the bot a new identity on the mesh without restarting openHop.' }));
   }
-  box.replaceChildren(h('div', { class: 'card stack' }, h('h3', { text: 'Bot companion' }), main,
+  const conn = h('dl', { class: 'kv' }, [['Address', cfg.companion.host + ':' + cfg.companion.port],
+    ['Uptime', rt && rt.started_at ? dur(Date.now() / 1000 - rt.started_at) : '-'], ['Last update', rt && rt.timestamp ? ago(rt.timestamp) : '-']]
+    .map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]));
+  box.replaceChildren(h('div', { class: 'card stack' }, h('h3', { text: 'Bot companion' }), main, conn,
     st.remove_failed ? h('div', { class: 'row' }, pill('remove failed', false), h('span', { class: 'grow', text: st.remove_failed.name + ': ' + st.remove_failed.error }), btn('Retry', retry)) : null,
     st.retired.length ? h('p', { class: 'hint', text: 'Held until openHop restarts (removed companions): port ' + st.retired.map((r) => r.port).join(', ') + '.' }) : null));
 }
@@ -2243,17 +2246,25 @@ function airtimeCard(tx) {
 // ---------------------------------------------------------------- shell
 const BUILDERS = { channels: tabChannels, status: tabStatus, commands: tabCommands, scope: tabScope, moderation: tabModeration, announce: tabAnnounce, notify: tabNotify, weather: tabWeather, send: tabSend, activity: tabActivity, usage: tabUsage, nodes: tabNodes, corescope: tabCoreScope, advanced: tabAdvanced };
 
+/* Sidebar on wide screens, a grouped menu on narrow ones (CSS shows one). */
 function renderTabs() {
-  const nav = $('#tabs');
-  nav.replaceChildren(...TABS.map(([id, label]) => h('button', { type: 'button', role: 'tab', id: 'tab-' + id, 'aria-selected': String(id === curTab), 'aria-controls': 'view', tabindex: id === curTab ? '0' : '-1',
-    text: label, onclick: () => go(id) })));
+  $('#tabs').replaceChildren(...NAV.map(([group, items]) => h('div', { class: 'side-group' },
+    h('h2', { class: 'side-head', id: 'nav-' + group.toLowerCase(), text: group }),
+    h('ul', { 'aria-labelledby': 'nav-' + group.toLowerCase() }, items.map(([id, label]) => h('li', {},
+      h('button', { type: 'button', id: 'tab-' + id, 'aria-current': id === curTab ? 'page' : null, text: label, onclick: () => go(id) })))))));
+  const sel = $('#navsel');
+  sel.replaceChildren(...NAV.map(([group, items]) => h('optgroup', { label: group },
+    items.map(([id, label]) => h('option', { value: id, text: label })))));
+  sel.value = curTab;
+  sel.onchange = () => go(sel.value);
 }
 nav_keys();
-function nav_keys() {
+function nav_keys() {   // up/down moves between sections in the sidebar
   document.addEventListener('keydown', (ev) => {
-    if (!ev.target.closest || !ev.target.closest('#tabs') || !['ArrowLeft', 'ArrowRight'].includes(ev.key)) return;
+    if (!ev.target.closest || !ev.target.closest('#tabs') || !['ArrowUp', 'ArrowDown'].includes(ev.key)) return;
+    ev.preventDefault();
     const i = TABS.findIndex(([id]) => id === curTab);
-    const j = (i + (ev.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
+    const j = (i + (ev.key === 'ArrowDown' ? 1 : TABS.length - 1)) % TABS.length;
     go(TABS[j][0]); $('#tab-' + TABS[j][0]).focus();
   });
 }
@@ -2266,7 +2277,6 @@ function draw() {
   if (!cfg) return;
   view = BUILDERS[curTab]();
   $('#view').setAttribute('aria-labelledby', 'tab-' + curTab);
-  $('#view').setAttribute('role', 'tabpanel');
   $('#view').replaceChildren(view.el);
   chrome();
 }
