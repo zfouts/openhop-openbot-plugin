@@ -284,6 +284,18 @@ class Hub:
             if (old.get("weather"), old.get("corescope")) != \
                     (cfg.get("weather"), cfg.get("corescope")):
                 self._build_services()
+            oc, nc = old.get("companion") or {}, cfg.get("companion") or {}
+            if (oc.get("host"), oc.get("port")) != (nc.get("host"), nc.get("port")) \
+                    and hasattr(self.client, "retarget"):
+                host, port = str(nc.get("host") or "127.0.0.1"), int(nc.get("port") or 5001)
+                if self.client.retarget(host, port):
+                    logger.info("companion moved to %s:%s", host, port)
+                    self.log_activity("info", detail="companion now %s:%s" % (host, port))
+            if old.get("active", True) is not False and cfg.get("active") is False:
+                self._turn_off()
+            elif old.get("active") is False and cfg.get("active") is not False:
+                logger.info("turned on")
+                self.log_activity("info", detail="turned on")
             if (old.get("node") or {}).get("name") != (cfg.get("node") or {}).get("name"):
                 asyncio.ensure_future(self._apply_node_name())
             if self._strip_cmd(old.get("channels")) != self._strip_cmd(cfg.get("channels")):
@@ -746,6 +758,11 @@ class Hub:
             # Someone asking !region gets that answer, not an unprompted one as well.
             if not (cmd and "{region_check" in str(cmd.get("reply") or "")):
                 await self._maybe_nudge(req)
+        if not self.active:
+            if cmd:
+                self.log_activity("skip", channel=req.channel, region=req.region,
+                                  sender=req.sender, detail="%s: turned off" % cmd.get("id"))
+            return
         if not cmd:
             self._maybe_resend(req)
             return
@@ -819,6 +836,8 @@ class Hub:
         Returns the jobs queued, [] when the queue refused them. With
         ``remember``, a multi-part text is kept so that requester can ask for
         a part again."""
+        if not self.active:
+            return []
         texts = self._split(job.text, dm=job.dm_prefix is not None, scope=job.scope)
         if len(texts) == 1:
             job.text = texts[0]
@@ -878,6 +897,24 @@ class Hub:
         self.log_activity("reply", channel=req.channel, region=req.region, sender=req.sender,
                           text=job.text, detail="resend %d/%d" % (n, total))
         return True
+
+    # ------------------------------------------------------------ on/off ---
+
+    @property
+    def active(self) -> bool:
+        """Turned on (``active``): when off the bot listens but sends nothing."""
+        return self.cfg.get("active", True) is not False
+
+    def _turn_off(self) -> None:
+        """Cancel everything queued or waiting to go out."""
+        n = self.tx.cancel(lambda j: True, "turned off")
+        waiting = list(self._follow_ups) + list(self._nudges_waiting)
+        for task in waiting:
+            task.cancel()
+        logger.info("turned off: %d queued message(s) and %d waiting reply(ies) cancelled",
+                    n, len(waiting))
+        self.log_activity("info", detail="turned off; %d queued and %d waiting cancelled"
+                          % (n, len(waiting)))
 
     # --------------------------------------------------- channel discovery --
 
@@ -1055,7 +1092,7 @@ class Hub:
             and plain[1].strip() == msg.text.strip()
 
     async def _maybe_nudge(self, req: Request) -> None:
-        if not req.unscoped_verified:
+        if not req.unscoped_verified or not self.active:
             return
         if len(self._nudges_waiting) >= MAX_NUDGES_WAITING:
             logger.info("unscoped reply to %s dropped: %d already waiting", req.sender,
@@ -1143,7 +1180,7 @@ class Hub:
     def _on_tx_result(self, job: TxJob, ok: bool, why: str) -> None:
         yielded = not ok and why.startswith("answered by")
         capped = not ok and why == "airtime cap"
-        cancelled = not ok and why == "cancelled"
+        cancelled = not ok and why in ("cancelled", "turned off")
         if job.group is not None:
             if not ok and not cancelled:        # all of a long reply or none of it
                 self.tx.cancel(lambda j: j.group == job.group)
@@ -1320,6 +1357,8 @@ class Hub:
         return out
 
     def _send_notify(self, target: Dict[str, Any], text: str) -> Optional[str]:
+        if not self.active:
+            return "the bot is turned off"
         if target.get("kind") == "dm":
             try:
                 prefix = bytes.fromhex(str(target.get("pubkey") or ""))[:6]
@@ -1492,6 +1531,8 @@ class Hub:
             text = str(args.get("text") or "").strip()
             if not text:
                 raise ValueError("empty text")
+            if not self.active:
+                raise ValueError("the bot is turned off; turn it on to send")
             if not self.send_text(args.get("channel"), text, args.get("region") or "",
                                   label="manual"):
                 raise ValueError("not queued (unknown channel or queue full)")
@@ -1598,6 +1639,9 @@ class Hub:
             "started_at": self.started_at,
             "status": {
                 "companion": "connected" if self.client.is_connected() else "connecting",
+                "companion_host": getattr(self.client, "host", None),
+                "companion_port": getattr(self.client, "port", None),
+                "active": self.active,
                 "node_name": self.node.get("name"),
                 "pubkey": self.node.get("pubkey"),
                 "latitude": pos[0] if pos else None,

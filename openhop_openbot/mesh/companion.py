@@ -185,6 +185,7 @@ class CompanionClient:
         self._command_lock = asyncio.Lock()
         self._msg_waiting = asyncio.Event()
         self._stop = asyncio.Event()
+        self._wake = asyncio.Event()       # stop or retarget: end a backoff wait early
         self._connected = asyncio.Event()
 
         self.self_info: Optional[SelfInfo] = None
@@ -218,13 +219,31 @@ class CompanionClient:
                 attempt += 1
                 delay = min(2 ** min(attempt, 5), 30)
                 self._connected.clear()
-                logger.warning("Companion connection lost (%s); retry in %ss", exc, delay)
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(self._stop.wait(), timeout=delay)
+                if self._wake.is_set():
+                    logger.info("Companion: connecting to %s:%s", self.host, self.port)
+                else:
+                    logger.warning("Companion connection lost (%s); retry in %ss", exc, delay)
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(self._wake.wait(), timeout=delay)
+                self._wake.clear()
 
     async def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         await self._teardown()
+
+    def retarget(self, host: str, port: int) -> bool:
+        """Use another companion address from now on (the operator connected a
+        new companion, or rotated its key). Ends the current session, or the
+        backoff wait, so the next attempt goes to the new address at once.
+        False when the address is unchanged."""
+        if (host, int(port)) == (self.host, self.port):
+            return False
+        self.host, self.port = host, int(port)
+        self._wake.set()
+        if self._reader_task is not None and not self._reader_task.done():
+            self._reader_task.cancel()
+        return True
 
     async def _session(self) -> None:
         self._reader, self._writer = await asyncio.open_connection(self.host, self.port)
@@ -276,6 +295,8 @@ class CompanionClient:
                 await self.drain_messages()
 
                 if self._reader_task.done():
+                    if self._reader_task.cancelled():      # retarget
+                        raise ConnectionError("moving to %s:%s" % (self.host, self.port))
                     exc = self._reader_task.exception()
                     raise exc or ConnectionError("reader loop exited")
         finally:

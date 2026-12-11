@@ -162,6 +162,11 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     _validate_moderation(cfg, problems)
     _validate_notify(cfg, problems)
     _validate_discovery(cfg, problems)
+    act = cfg.get("active", True)
+    if not isinstance(act, bool):
+        problems.append(f"active must be true or false (got {act!r}); using true")
+        act = True
+    cfg["active"] = act
 
     from .mesh.etiquette import LIMITS
     for key, (default, lo, hi) in LIMITS.items():
