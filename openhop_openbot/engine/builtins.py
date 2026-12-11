@@ -178,6 +178,10 @@ def fn_path(ctx: Dict[str, Any], arg: Optional[str]) -> str:
             log.warning("link shortening failed, trying the long link: %s", exc)
             attempts.append((long_url, False))
     attempts.append((None, True))
+    # a link split across two parts is no link: it has to fit in one
+    whole = ctx.get("part_bytes")
+    attempts = [(link, elide) for link, elide in attempts
+                if link is None or not isinstance(whole, int) or len(link.encode()) <= whole]
     for link, elide in attempts:
         out = _fit_hashes(head, hops, link, elide, ctx)
         if out:
@@ -260,7 +264,8 @@ def fn_mpath(ctx: Dict[str, Any], arg: Optional[str]) -> str:
     if not ctx.get("_mpath_queued"):
         ctx["_mpath_queued"] = True
         shortener = ctx.get("shortener")
-        later.append((wait, lambda: mpath.report(cs, shortener, sender, pkt)))
+        whole = ctx.get("part_bytes")
+        later.append((wait, lambda: mpath.report(cs, shortener, sender, pkt, part_bytes=whole)))
     return mpath.ack(sender, wait)
 
 

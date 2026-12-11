@@ -134,7 +134,8 @@ else at a space. Part *n* is due `(n-1) * part_gap_s` after part 1. Part 1 is
 checked against the airtime budget for all the parts; if any part is not sent
 the rest are dropped (`tx_log` outcome `dropped`), and once part 1 is sent the
 rest no longer yield. Built-ins such as `{help}` and `{path}` fill all the
-parts instead of one frame (`!path` keeps every hop when it fits).
+parts instead of one frame (`!path` keeps every hop when it fits). A link in
+`{path}` or the `!mpath` follow-up is used only if it fits whole in one part.
 
 **Resend.** For 10 minutes after a reply or follow-up went out in parts, its
 requester can send exactly `n/N` or `n of N` (same channel, or a DM for a DM

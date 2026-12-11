@@ -342,7 +342,8 @@ class Engine:
                                         % (max_n, window), now)
 
         limit = self.text_budget(req)
-        ctx = self.context(req, args=req.text[len(trig):].strip(), max_bytes=limit)
+        ctx = self.context(req, args=req.text[len(trig):].strip(), max_bytes=limit,
+                           part_bytes=self.part_bytes(req))
         reply = render(str(cmd.get("reply") or ""), ctx, BUILTINS, limit=limit)
         if not reply:
             # declined: give the cooldowns back so the next try can answer
@@ -354,15 +355,23 @@ class Engine:
         return Result(matched=cid, reply=reply, extra=list(ctx["extra"]),
                       later=list(ctx["later"]))
 
-    def text_budget(self, req: Request) -> int:
-        """Text bytes a reply to ``req`` may use across all its parts (see
+    def _room(self, req: Request) -> Tuple[int, int]:
+        """(text bytes per packet, most parts) for a reply to ``req`` (see
         engine/parts.py). A reply counts as scoped unless it is forced
         unscoped: the companion may add its default scope."""
         packet, max_parts, _ = parts.settings(self.cfg.get("limits") or {})
         name = str(self.node.get("name") or (self.cfg.get("node") or {}).get("name") or "")
         scoped = not req.is_dm and self.reply_scope(req.region) != b""
-        room = parts.text_room(packet, node_name=name, dm=req.is_dm, scoped=scoped)
-        return parts.budget(room, max_parts)
+        return parts.text_room(packet, node_name=name, dm=req.is_dm, scoped=scoped), max_parts
+
+    def text_budget(self, req: Request) -> int:
+        """Text bytes a reply to ``req`` may use across all its parts."""
+        return parts.budget(*self._room(req))
+
+    def part_bytes(self, req: Request) -> int:
+        """Text bytes in one part: what must not be split, like a link, fits this."""
+        room, max_parts = self._room(req)
+        return room if max_parts <= 1 else room - parts.LABEL_BYTES
 
     def reply_scope(self, region: str) -> Optional[bytes]:
         """Flood scope for a reply to a request that arrived under ``region``.

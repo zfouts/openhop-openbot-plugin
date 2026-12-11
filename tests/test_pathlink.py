@@ -318,3 +318,10 @@ def test_no_shortener_selected_uses_the_long_link_when_it_fits(caplog):
     c, _ = ctx(shortener=None)
     assert fn_path(c, None) == "@[bob] [2h] 90e2,fe27 " + LONG
     assert "failed" not in caplog.text
+
+
+def test_path_uses_only_a_link_that_fits_one_part():
+    c, _ = ctx(shortener=FakeShortener(fail=True), max_bytes=220, part_bytes=55)
+    assert "http" not in fn_path(c, None)                      # the long link would be cut
+    c, _ = ctx(max_bytes=220, part_bytes=55)
+    assert fn_path(c, None).endswith(" https://v.gd/AbC123")

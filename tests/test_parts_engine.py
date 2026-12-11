@@ -37,3 +37,11 @@ def test_builtins_without_a_budget_keep_one_frame():
     assert builtins.room({}) == 160
     assert builtins.fits("x" * 160) and not builtins.fits("x" * 161)
     assert builtins.fits("x" * 200, {"max_bytes": 220})
+
+
+def test_part_bytes_in_the_context():
+    eng, _ = make()
+    room = text_room(99, node_name="openbot", scoped=True)
+    assert eng.part_bytes(req()) == room - 4
+    eng, _ = make({"limits": {**eng.cfg["limits"], "max_parts": 1}})
+    assert eng.part_bytes(req()) == room
