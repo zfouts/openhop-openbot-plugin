@@ -280,7 +280,48 @@ ones are dropped. Events:
 | `update` | GitHub's newest stable release with a wheel (the repository in openHop's `state.json`, else `zfouts/openhop-openbot-plugin`) is newer than the running version. Checked only while `update` is on: from 1 minute after start, every 6 hours (1 hour after a failure), with a plain `openhop-openbot/<version>` User-Agent. Found while the companion is down, it is sent once it reconnects. | Once per version; remembered in `data/notify_state.json` once queued |
 | `ignored` | A banned sender's command was ignored, or an automatic ban began | Once per sender (DM senders by key) per 24 hours, and at most 3 events an hour |
 | `started` | The first companion connection after the bot starts | Once per run |
+| `channels` | Channel discovery confirmed a new hashtag channel (`New channel heard nearby: #houston (suggested by bob)`); not for hidden channels or the bot's own slots | Once per channel |
 | `problems` | New config problems after a save (the count only: problem text can quote config); CoreScope's region list failing 3 times in a row; 3 transmissions failing within 10 minutes (notifications themselves excluded) | Once per kind per 6 hours |
+
+### Channel discovery
+
+```json
+"discovery": {"enabled": true, "admins": [], "names": [], "corescope": true}
+```
+
+The bot lists the hashtag channels it hears nearby. A hashtag channel's key
+is `sha256("#name")[:16]`, so it can test a name against the traffic it hears
+on channels it hasn't joined: each group-text packet starts with a 1-byte hash
+of its key, and a name whose key decrypts a packet with that hash is a channel
+in use. Only payloads and counts are stored (`chan_*` tables in `openbot.db`);
+decrypting proves a key and the text is discarded.
+
+- Packets on the bot's own slots and on confirmed channels are counted for
+  them (a slot with a private key counts as private). Any other packet counts
+  against its hash byte and is kept as a sample: 8 per hash byte, 2048 in all,
+  7 days. Each packet counts once, however many relays repeat it.
+- Names tried: `#test #bot #emergency #weather #wardriving #general #local`,
+  the configured `regions`, `discovery.names`, CoreScope's channel list
+  (`GET /api/channels`, names starting with `#`, at start and every 6 hours
+  while `discovery.corescope` and CoreScope are on; an empty or failed answer
+  is retried after 15 minutes), `#tags` in channel messages the bot reads
+  (not in commands), and `!channel add` / the page. Each is tried as given
+  and lowercased. At most 1000; names from chat and on air expire after 30
+  days.
+- `admins`: public keys (hex, at least 12 digits) allowed to hide a channel on
+  air. Only a DM counts: a DM sender matches when a key starts with their
+  6-byte prefix.
+
+On air, with the default `channel` command (`!channel`, alias `!channels`,
+reply `{channels}`, which does not yield):
+
+| Message | Reply |
+|---|---|
+| `!channel` | `channels 24h: #test 52, #wardriving 30, +2 private` (heard in the last 7 days, not hidden, busiest first), or `no channels heard yet` |
+| `!channel add #name` (anyone) | `#name: listed, 14 heard` / `already listed` / `not heard yet, will list it when I do` / `not a channel name`; an admin adding a hidden channel gets `shown` |
+| `!channel del #name` | In a DM from an admin: `#name: hidden` (not listed, not announced) or `not listed`; otherwise `admins only, by DM` |
+
+A dry run (`test`) changes nothing (`would list it`, `would hide it`).
 
 ### CoreScope
 
@@ -358,6 +399,9 @@ result.
 | `corescope_regions` | | `{"regions": n, "partial": null \| "why"}`. Fetches CoreScope's region list now (`/api/scope-stats?window=7d` and `/api/scope-audit?window=1h`) and caches it in `data/corescope_regions.json`. Error when CoreScope or its region list (`corescope.regions`) is off, or the stats fetch fails; `partial` is set when only the repeater counts failed. The bot also fetches on start and every 6 hours. |
 | `usage` | `{"range": "24h"\|"7d"\|"30d"\|"90d"\|"1y"}` or `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}` | The usage report below. Dates are in `node.timezone`. |
 | `advert` | `{"flood": true\|false}` (default `true`) | `{"sent": bool, "flood": bool}`. Error if the companion is not connected. |
+| `channel_add` | `name` | `{"status": "listed"\|"already"\|"shown"\|"pending", "name": "#name", "heard": n}`. Tries a channel name (and shows it if hidden). Error for a name that isn't one. |
+| `channel_hide`, `channel_show` | `name` | `{"ok": bool, "name": "#name"}`; `ok` is false when the channel isn't listed. |
+| `channel_names` | | `{"names": n, "listed": n}`. Fetches CoreScope's channel names now and tries them. Error when discovery, its CoreScope names or CoreScope are off, or the fetch fails. |
 
 `usage` reads the `usage` table in `openbot.db`: one row per request that
 matched a command trigger (not messages that matched none, and not `test`
@@ -463,6 +507,12 @@ comes back as the action's error.
   "notify": {"sent": 3, "dropped": 0},
   "tx": {"airtime_hour_s": 4.2, "budget_s": 36, "yielded": 1, "capped": 0,
          "quiet_waits": 7},
+  "discovery": {"enabled": true, "private_7d": 2, "candidates": 61, "samples": 40,
+                "channels": [{"name": "#houston", "source": "onair", "added_by": "bob",
+                              "first_heard": 1731100000, "last_heard": 1731170000,
+                              "hidden": false, "day": 4, "week": 31}],
+                "corescope": {"enabled": true, "attempt_at": 1731160000,
+                              "fetched_at": 1731160000, "error": null, "names": 49}},
   "mailbox": {"processed": ["c-..."], "results": {"c-...": {"ok": true}}}
 }
 ```

@@ -26,12 +26,15 @@ const DEFAULTS = {
   commands: [], announcements: [],
   weather: { units: 'auto', default_country: 'us', contact: '' },
   corescope: { enabled: false, base_url: '', regions: true, shortener: 'v.gd', shortener_url: '', shortener_key: '', mpath_wait_s: 30 },
-  notify: { targets: [], events: { update: false, ignored: false, started: false, problems: false }, max_per_hour: 6 },
+  discovery: { enabled: true, admins: [], names: [], corescope: true },
+  notify: { targets: [], events: { update: false, ignored: false, started: false, problems: false, channels: false }, max_per_hour: 6 },
 };
+
+const validChan = (v) => /^#[A-Za-z0-9_-]{1,31}$/.test(String(v || '').trim());
 
 const TABS = [
   ['status', 'Status'], ['commands', 'Commands'], ['scope', 'Scope & Regions'], ['moderation', 'Moderation'], ['announce', 'Announcements'], ['notify', 'Notifications'],
-  ['weather', 'Weather'], ['send', 'Send'], ['activity', 'Activity'], ['usage', 'Usage'], ['nodes', 'Nodes'],
+  ['weather', 'Weather'], ['send', 'Send'], ['activity', 'Activity'], ['usage', 'Usage'], ['nodes', 'Nodes'], ['channels', 'Channels'],
   ['corescope', 'CoreScope'], ['advanced', 'Advanced'],
 ];
 
@@ -264,6 +267,10 @@ function validate() {
   opt(c.limits.tx_airtime_s_per_hour, 'Airtime per hour', 1, 3600);
   opt(c.limits.max_packet_bytes, 'Largest packet', 64, 255, true); opt(c.limits.max_parts, 'Most parts per message', 1, 8, true);
   opt(c.limits.part_gap_s, 'Gap between parts', 0, 60);
+  if (c.discovery) {
+    (c.discovery.names || []).forEach((n) => { if (!validChan(n)) e.push('Channels: ' + n + ' is not a channel name (# then up to 31 letters, digits, _ or -)'); });
+    (c.discovery.admins || []).forEach((a) => { if (!/^[0-9a-fA-F]{12,64}$/.test(a)) e.push('Channels: admin ' + a + ' is not a public key (12 to 64 hex digits)'); });
+  }
   opt(c.limits.user_max_requests, 'Most answered commands per sender', 0, 1000, true); opt(c.limits.user_window_s, 'Per-sender window', 10, 86400);
   c.bans.forEach((b, i) => { if (!String(b.pattern || '')) e.push('Ban ' + (i + 1) + ': pattern is required (an empty one would match everyone)'); });
   opt(c.auto_ban.strikes, 'Refusals before an automatic ban', 1, 1000, true); opt(c.auto_ban.window_s, 'Automatic ban window', 10, 86400); opt(c.auto_ban.ban_h, 'Automatic ban length', 0.1, 8760);
@@ -1325,6 +1332,7 @@ const NOTIFY_EVENTS = [
   ['update', 'A new version is out', 'Checks GitHub every 6 hours while this is on, the same check as the update button, and tells you once per new version.'],
   ['ignored', 'Someone was ignored', 'A banned sender\'s command was ignored, or an automatic ban began. Once per sender per day, and at most 3 an hour.'],
   ['started', 'The bot started', 'When the bot starts or restarts, with the version it runs. Handy to confirm an update took.'],
+  ['channels', 'A new channel was found', 'Channel discovery confirmed a hashtag channel active nearby (see the Channels tab). Once per channel.'],
   ['problems', 'Something needs attention', 'New config problems after a save (how many, not what they say), the CoreScope region list failing 3 times running, or 3 messages failing to send within 10 minutes. Each kind at most every 6 hours.'],
 ];
 function tabNotify() {
@@ -1748,6 +1756,69 @@ function tabNodes() {
   return { el: h('div', {}, h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Nodes' }), q), body), refresh };
 }
 
+// ---------------------------------------------------------------- tab: channels
+const CHANNEL_SRC = { slot: 'bot slot', builtin: 'common name', operator: 'your list', page: 'added here', corescope: 'CoreScope', chat: 'seen in chat', onair: 'suggested on air' };
+function tabChannels() {
+  const d = cfg.discovery;
+  const contacts = () => (rt && Array.isArray(rt.contacts) ? rt.contacts : []);
+  const nameOf = (pk) => { const c = contacts().find((x) => String(x.pubkey).toLowerCase().startsWith(String(pk).toLowerCase())); return c ? c.name : ''; };
+  const body = h('div');
+  const addIn = h('input', { class: 'mono', placeholder: '#name', 'aria-label': 'Channel name to try', autocomplete: 'off' });
+  const addBtn = h('button', { type: 'button', text: 'Try this name', onclick: async () => {
+    const v = addIn.value.trim();
+    if (!validChan(v)) { toast('A channel name is # then up to 31 letters, digits, _ or -.', true); return; }
+    addBtn.disabled = true;
+    const r = await runAction('channel_add', { name: v });
+    addBtn.disabled = false;
+    const res = r && r.result;
+    if (!res) return;
+    if (!res.ok) { toast(res.error || 'Failed', true); return; }
+    const o = res.result;
+    toast({ listed: o.name + ': listed, ' + o.heard + ' packets heard', already: o.name + ' is already listed', shown: o.name + ' is shown again', pending: o.name + ': not heard yet; it will be listed when it is' }[o.status] || o.status);
+    addIn.value = '';
+  } });
+  const act = async (action, name) => { const r = await runAction(action, { name }); if (r && r.result && !r.result.ok) toast(r.result.error || 'Failed', true); };
+  const fetchBtn = h('button', { type: 'button', class: 'sm', text: 'Fetch now', onclick: async () => {
+    fetchBtn.disabled = true;
+    const r = await runAction('channel_names', {}, { timeout: 30000 });
+    fetchBtn.disabled = false;
+    const res = r && r.result;
+    if (res) toast(res.ok ? 'CoreScope knows ' + res.result.names + ' names; ' + res.result.listed + ' newly listed' : res.error, !res.ok);
+  } });
+  const refresh = () => {
+    const x = (rt && rt.discovery) || {};
+    const rows = x.channels || [];
+    const cs = x.corescope || {};
+    body.replaceChildren(
+      h('div', { class: 'row', style: 'margin-bottom:8px' },
+        h('span', { class: 'pill', text: rows.filter((r) => !r.hidden).length + ' channels found' }),
+        h('span', { class: 'pill', text: (x.private_7d ?? 0) + ' private or unknown (7 days)' }),
+        h('span', { class: 'muted small', text: (x.candidates ?? 0) + ' names being tried, ' + (x.samples ?? 0) + ' packets kept to test them on' })),
+      rows.length ? h('div', { class: 'tablewrap card' }, h('table', {}, h('thead', {}, h('tr', {}, ['Channel', '24 h', '7 days', 'Found by', 'First heard', 'Last heard', ''].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '', text: t })))),
+        h('tbody', {}, rows.map((r) => h('tr', { class: r.hidden ? 'muted' : '' },
+          h('td', { class: 'mono', text: r.name + (r.hidden ? ' (hidden)' : '') }), h('td', { class: 'num', text: r.day }), h('td', { class: 'num', text: r.week }),
+          h('td', { text: (CHANNEL_SRC[r.source] || r.source) + (r.added_by ? ' (' + r.added_by + ')' : '') }),
+          h('td', { text: r.first_heard ? ago(r.first_heard) : '' }), h('td', { text: r.last_heard ? ago(r.last_heard) : '' }),
+          h('td', {}, h('button', { type: 'button', class: 'sm', text: r.hidden ? 'Show' : 'Hide', 'aria-label': (r.hidden ? 'Show ' : 'Hide ') + r.name, onclick: () => act(r.hidden ? 'channel_show' : 'channel_hide', r.name) })))))))
+        : h('p', { class: 'muted', text: x.enabled === false ? 'Channel discovery is off.' : 'No channels found yet. They appear as the radio hears traffic on a channel whose name the bot has tried.' }),
+      h('p', { class: 'hint', text: cs.enabled ? 'CoreScope names: ' + (cs.error ? 'failed (' + cs.error + ')' : cs.fetched_at ? cs.names + ' names, fetched ' + ago(cs.fetched_at) : 'not fetched yet') : 'CoreScope names are off (or CoreScope is).' }, cs.enabled ? [' ', fetchBtn] : null));
+  };
+  refresh();
+  return { el: h('div', {},
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Channels heard nearby' })),
+    body,
+    h('div', { class: 'card stack' }, h('h2', { text: 'Try a name' }),
+      h('p', { class: 'hint', text: 'Hashtag channels have a key anyone can work out from the name. The bot keeps a few packets from channels it does not know and lists a name once its key decrypts one. Nothing is said on air, and no message text is kept. Anyone can also send "!channel add #name".' }),
+      h('div', { class: 'row' }, addIn, addBtn)),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Discovery settings' }),
+      check('Find channels', d, 'enabled'), h('p', { class: 'hint', text: 'Listen for hashtag channels on traffic the radio hears.' }),
+      check('Try the channel names CoreScope knows', d, 'corescope'), h('p', { class: 'hint', text: 'Every 6 hours, from CoreScope\'s channel list (needs CoreScope on).' }),
+      field('Your names to try', chips(d.names, { ph: '#name, then Enter', aria: 'Add a channel name' }), 'Common names (#test, #bot, #weather...) and your regions are always tried, as are #tags people mention in chat.'),
+      field('Admins', chips(d.admins, { ph: 'Public key (hex), then Enter', aria: 'Add an admin key', suggest: () => contacts().map((c) => c.pubkey) }),
+        'Only these keys can hide a channel on air ("!channel del #name"), and only by DM: anyone can use an admin\'s name on a channel, not their key.' + (d.admins.length ? ' Now: ' + d.admins.map((a) => nameOf(a) || a.slice(0, 12)).join(', ') + '.' : ''))),
+  ), refresh };
+}
+
 // ---------------------------------------------------------------- tab: corescope
 const SHORTENERS = [['v.gd', 'v.gd'], ['is.gd', 'is.gd'], ['tinyurl.com', 'TinyURL'], ['da.gd', 'da.gd'], ['custom', 'Custom (v.gd API)'], ['none', 'None (full link)']];
 function shortenerLabel(cs) {
@@ -1860,7 +1931,7 @@ function airtimeCard(tx) {
 }
 
 // ---------------------------------------------------------------- shell
-const BUILDERS = { status: tabStatus, commands: tabCommands, scope: tabScope, moderation: tabModeration, announce: tabAnnounce, notify: tabNotify, weather: tabWeather, send: tabSend, activity: tabActivity, usage: tabUsage, nodes: tabNodes, corescope: tabCoreScope, advanced: tabAdvanced };
+const BUILDERS = { channels: tabChannels, status: tabStatus, commands: tabCommands, scope: tabScope, moderation: tabModeration, announce: tabAnnounce, notify: tabNotify, weather: tabWeather, send: tabSend, activity: tabActivity, usage: tabUsage, nodes: tabNodes, corescope: tabCoreScope, advanced: tabAdvanced };
 
 function renderTabs() {
   const nav = $('#tabs');
