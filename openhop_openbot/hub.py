@@ -21,6 +21,7 @@ import json
 import logging
 import math
 import os
+import random
 import tempfile
 import time
 from collections import Counter, deque
@@ -60,6 +61,7 @@ from .mesh.frames import (
     hashtag_secret,
     region_key,
 )
+from .mesh.etiquette import HOUR_S, Etiquette, command_yields, mentions
 from .mesh.regionwatch import RegionWatch
 from .mesh.txqueue import EXTRA_GAP_S, TxJob, TxQueue
 from .services.geocode import Geocoder
@@ -99,6 +101,7 @@ UPDATE_TICK_S = 60.0
 IGNORED_EVERY_S = 24 * 3600     # per sender
 PROBLEM_EVERY_S = 6 * 3600      # per kind of problem
 TX_FAIL_N, TX_FAIL_WINDOW_S = 3, 600.0
+AIRTIME_CAP_EVERY_S = 3600     # 'hit the airtime cap' at most this often
 CS_FAIL_N = 3
 CONTACTS_MAX = 300
 
@@ -182,9 +185,13 @@ class Hub:
         self._last_rssi: Optional[int] = None
 
         limits = self.cfg.get("limits") or {}
+        self.etiquette = Etiquette(cost=self._job_airtime_s)
+        self.etiquette.configure(limits)
+        self._load_budget()
+        self._rand = random.random
         self.tx = TxQueue(self._transmit, gap_s=float(limits.get("tx_gap_s", 2.5)),
                           max_per_min=int(limits.get("tx_max_per_min", 8)),
-                          on_result=self._on_tx_result)
+                          on_result=self._on_tx_result, etiquette=self.etiquette)
 
         self.counters = Counter()
         self.regions_seen: Counter = Counter()
@@ -246,6 +253,7 @@ class Hub:
             limits = cfg.get("limits") or {}
             self.tx.gap_s = float(limits.get("tx_gap_s", 2.5))
             self.tx.max_per_min = int(limits.get("tx_max_per_min", 8))
+            self.etiquette.configure(limits)
             if (old.get("weather"), old.get("corescope")) != \
                     (cfg.get("weather"), cfg.get("corescope")):
                 self._build_services()
@@ -632,7 +640,10 @@ class Hub:
         if hdr is None:
             with contextlib.suppress(Exception):
                 hdr = decode_frame_header(raw)
-        if hdr is not None and hdr.get("transport_codes") and not self._is_own(hdr, adv):
+        own = hdr is not None and self._is_own(hdr, adv)
+        if not own:
+            self.etiquette.heard(time.monotonic())
+        if hdr is not None and hdr.get("transport_codes") and not own:
             try:
                 self.regionwatch.observe(hdr)      # runtime.json picks it up on its heartbeat
             except Exception as exc:
@@ -672,6 +683,7 @@ class Hub:
 
     async def _on_message(self, msg: Message) -> None:
         self.counters["rx_messages"] += 1
+        asked_at = time.monotonic()
         try:
             req = self._request_from(msg)
         except Exception as exc:
@@ -687,6 +699,8 @@ class Hub:
             self.store.record_chain(req.hops)
         cmd = self.engine.find_command(req.text)
         if not req.is_dm and not self._is_me(req.sender):
+            for name in mentions(req.text):
+                self.etiquette.answered(req.channel_idx, name, req.sender, asked_at)
             self.store.count_traffic(req.channel, req.scope, req.heard_at)
             # Someone asking !region gets that answer, not an unprompted one as well.
             if not (cmd and "{region_check" in str(cmd.get("reply") or "")):
@@ -706,16 +720,17 @@ class Hub:
             self.notify("ignored", "Ignored %s on %s: %s" % (req.sender, req.channel,
                                                              result.reason),
                         key=self.engine.identity(req), every_s=IGNORED_EVERY_S)
+        # A reply that may stand down for another bot's answer: its usage is
+        # recorded once the transmit queue has decided (_on_tx_result).
+        yields = bool(result.reply) and not req.is_dm and command_yields(cmd or {})
+        usage = None
         if result.matched:
             answered = bool(result.reply)
-            try:
-                self.store.record_usage(
-                    ts=req.heard_at or time.time(), cmd_id=result.matched,
-                    outcome="answered" if answered else "skipped",
-                    reason=None if answered else skip_category(result.reason),
-                    channel=req.channel, region=req.region, sender=req.sender)
-            except Exception as exc:
-                logger.error("could not record usage: %s", exc, exc_info=True)
+            usage = dict(ts=req.heard_at or time.time(), cmd_id=result.matched,
+                         channel=req.channel, region=req.region, sender=req.sender)
+            if not yields:
+                self._record_usage(usage, "answered" if answered else "skipped",
+                                   None if answered else skip_category(result.reason))
         if not result.reply:
             self.counters["skipped"] += 1
             self.log_activity("skip", channel=req.channel, region=req.region,
@@ -726,8 +741,14 @@ class Hub:
         st["fires"] += 1
         st["last_fired"] = int(time.time())
         self.counters["replies"] += 1
+        delay = self.etiquette.reply_delay(req.hops_n, self._rand()) if yields else 0.0
         for i, text in enumerate([result.reply] + result.extra):
-            self.tx.put(self._reply_job(req, result.matched, text, EXTRA_GAP_S * i))
+            job = self._reply_job(req, result.matched, text, delay + EXTRA_GAP_S * i)
+            if yields:
+                job.yield_to = (req.channel_idx, req.sender)
+                job.asked_at = asked_at
+                job.usage = usage if i == 0 else None
+            self.tx.put(job)
         self.log_activity("reply", channel=req.channel, region=req.region, sender=req.sender,
                           text=result.reply, detail=result.matched)
         for follow_up in result.later:
@@ -745,6 +766,12 @@ class Hub:
             kind=kind,
             not_before=time.monotonic() + delay_s,
         )
+
+    def _record_usage(self, usage: Dict[str, Any], outcome: str, reason: Optional[str]) -> None:
+        try:
+            self.store.record_usage(outcome=outcome, reason=reason, **usage)
+        except Exception as exc:
+            logger.error("could not record usage: %s", exc, exc_info=True)
 
     def _schedule_follow_up(self, req: Request, cid: str, follow_up: FollowUp) -> None:
         if len(self._follow_ups) >= MAX_FOLLOW_UPS:
@@ -900,7 +927,20 @@ class Hub:
         return await self.client.send_channel_message(job.channel_idx, job.text, scope=job.scope)
 
     def _on_tx_result(self, job: TxJob, ok: bool, why: str) -> None:
-        if not ok:
+        yielded = not ok and why.startswith("answered by")
+        capped = not ok and why == "airtime cap"
+        if job.usage is not None:
+            self._record_usage(job.usage, "skipped" if yielded else "answered",
+                               "yielded" if yielded else None)
+        if yielded:
+            self.log_activity("skip", text=job.text, detail="%s: %s" % (job.label, why))
+        elif capped:
+            self.log_activity("error", text=job.text, detail="tx %s: %s" % (job.label, why))
+            if job.kind != "notify":
+                self.notify("problems", "Hit the hourly airtime cap (%g s); replies are being "
+                            "dropped." % self.etiquette.tx_airtime_s_per_hour,
+                            key="airtime", every_s=AIRTIME_CAP_EVERY_S)
+        elif not ok:
             self.log_activity("error", text=job.text, detail="tx %s: %s" % (job.label, why))
             if job.kind != "notify":            # a failed notification never notifies
                 now = time.time()
@@ -915,7 +955,8 @@ class Hub:
                                            dm=dm, scoped=bool(job.scope))
         channel = "dm" if dm else str((self.slots.get(job.channel_idx) or {}).get("name")
                                       or job.channel_idx)
-        outcome = "sent" if ok else ("dropped" if why in ("queue full", "stale") else "failed")
+        outcome = "sent" if ok else ("dropped" if why in ("queue full", "stale") or yielded
+                                     or capped else "failed")
         self._record_tx(job.kind, channel, nbytes, outcome)
 
     def _preamble(self) -> int:
@@ -925,11 +966,32 @@ class Hub:
     def _record_tx(self, kind: str, channel: str, nbytes: int, outcome: str) -> None:
         air = airtime.airtime_ms(nbytes, self.node.get("radio"), self._preamble()) \
             if outcome == "sent" else None
+        if outcome == "sent":
+            self.etiquette.spend(None if air is None else air / 1000.0, time.time())
         try:
             self.store.record_tx(kind=kind, channel=channel, nbytes=nbytes, airtime_ms=air,
                                  outcome=outcome)
         except Exception as exc:
             logger.error("could not record a transmission: %s", exc)
+
+    def _job_airtime_s(self, job: TxJob) -> Optional[float]:
+        """Estimated time on air for ``job``, None when the radio is not known."""
+        nbytes = airtime.text_packet_bytes(job.text, node_name=str(self.node.get("name") or ""),
+                                           dm=job.dm_prefix is not None, scoped=bool(job.scope))
+        ms = airtime.airtime_ms(nbytes, self.node.get("radio"), self._preamble())
+        return None if ms is None else ms / 1000.0
+
+    def _load_budget(self) -> None:
+        """The last hour's transmissions, so a restart doesn't reset the airtime budget."""
+        now = time.time()
+        try:
+            rows = self.store.tx_rows(now - HOUR_S, now + 1)
+        except Exception as exc:
+            logger.error("could not read the last hour's transmissions: %s", exc)
+            return
+        self.etiquette.load_spent(
+            (r["ts"], None if r["airtime_ms"] is None else r["airtime_ms"] / 1000.0)
+            for r in rows if r["outcome"] == "sent")
 
     def resolve_channel(self, token: Any) -> Optional[int]:
         if isinstance(token, int) or (isinstance(token, str) and token.strip().isdigit()):
@@ -1311,6 +1373,10 @@ class Hub:
             "update": dict(self.update_info),
             "contacts": list(self._contacts_list),
             "notify": {"sent": self.notifier.sent, "dropped": self.notifier.dropped},
+            "tx": {"airtime_hour_s": round(self.etiquette.used(time.time()), 1),
+                   "budget_s": self.etiquette.tx_airtime_s_per_hour,
+                   "yielded": self.etiquette.yielded, "capped": self.etiquette.capped,
+                   "quiet_waits": self.etiquette.quiet_waits},
             "mailbox": {"processed": list(self.mailbox_done),
                         "results": copy.deepcopy(self.mailbox_results)},
         }

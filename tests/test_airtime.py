@@ -116,7 +116,7 @@ class RefusingClient(FakeClient):
 
 @pytest.fixture
 def hub(tmp_path):
-    cfg = {"limits": {"user_cooldown_s": 0}, "node": {"preamble_symbols": 12}}
+    cfg = {"limits": {"user_cooldown_s": 0, "quiet_s": 0}, "node": {"preamble_symbols": 12}}
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     h = Hub(tmp_path / "config.json", tmp_path)
     h.client = AdvertClient()

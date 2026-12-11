@@ -34,7 +34,7 @@ class FakeClient:
 @pytest.fixture
 def hub(tmp_path):
     cfg = {"regions": ["#tx-dfw"], "node": {"latitude": 32.8, "longitude": -97.2},
-           "limits": {"user_cooldown_s": 0}}
+           "limits": {"user_cooldown_s": 0, "quiet_s": 0}}
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     h = Hub(tmp_path / "config.json", tmp_path)
     h.client = FakeClient()
@@ -109,7 +109,8 @@ async def test_txqueue_paces_and_sends(hub, monkeypatch):
         return "first part"
 
     monkeypatch.setitem(BUILTINS, "two_parts", two_parts)
-    hub.engine.cfg["commands"].append({"id": "two", "trigger": "!two", "reply": "{two_parts}"})
+    hub.engine.cfg["commands"].append({"id": "two", "trigger": "!two", "reply": "{two_parts}",
+                                      "yield": False})
     hub.tx.gap_s = 0.05
     await deliver(hub, "bob: !two")
     assert len(hub.tx._jobs) == 2                          # reply + extra
