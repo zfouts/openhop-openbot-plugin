@@ -1,148 +1,183 @@
-"""OpenBots find each other on #openbot: a hello, welcomes, a list."""
+"""OpenBots know each other from signed status messages on #openbot."""
 
 import json
+import os
+import time
 
 import pytest
+from openhop_core.protocol import LocalIdentity
 
-from openhop_openbot.engine.peers import (
-    HELLO,
-    Peers,
-    hello_text,
-    parse,
-    welcome_text,
-)
+from openhop_openbot import __version__
+from openhop_openbot.engine.peers import Peers
 from openhop_openbot.hub import Hub
+from openhop_openbot.mesh.beacon import DATA_TYPE, decode, sign_payload, unsigned_status
 from openhop_openbot.store import Store
 
 from .helpers import chan_hash
 from .test_hub import FakeClient, deliver
 
-NOW = 1_800_000_000.0
+NOW = time.time()
 
 
-def test_texts_and_parsing():
-    assert hello_text("2.0.0") == HELLO + " (OpenBot 2.0.0)"
-    assert parse(hello_text("2.0.0")) == ("hello", None, "2.0.0")
-    assert parse(HELLO) == ("hello", None, None)
-    assert welcome_text("Sa Bot", "2.0.0") == "@[Sa Bot] welcome, OpenBot 2.0.0 here"
-    assert parse(welcome_text("Sa Bot", "2.0.0")) == ("welcome", "Sa Bot", "2.0.0")
-    assert parse("hello there") is None
-    assert parse(HELLO + " please") is None
+def signed(me, ts=None, **over):
+    f = dict(version="2.0.0", uptime_s=3600, active=True, airtime_s=4.0, budget_s=36,
+             replies=5, dropped=0)
+    f.update(over)
+    body = unsigned_status(me.get_public_key(), int(ts or time.time()), **f)
+    return sign_payload(body, me.sign(body))
 
 
-def test_peers_are_recorded_and_listed():
+def ident():
+    return LocalIdentity(seed=os.urandom(32))
+
+
+# ------------------------------------------------------------------ Peers
+
+def test_accept_fresh_statuses_from_others_only():
     p = Peers(Store(":memory:"))
-    p.seen("SaBot", "2.0.0", NOW - 100, hops=2)
-    p.seen("SaBot", None, NOW)                       # a hello without a version keeps it
-    p.seen("OldBot", "1.9.0", NOW - 10 * 86400)
-    rows = p.rows()
-    assert rows[0]["name"] == "SaBot" and rows[0]["version"] == "2.0.0"
-    assert rows[0]["last_seen"] == NOW and rows[0]["hops"] == 2
-    assert [r["name"] for r in p.recent(NOW)] == ["SaBot"]      # last 7 days
+    me, other = ident(), ident()
+    st = decode(signed(other, ts=NOW))
+    assert p.accept(st, me.get_public_key().hex(), NOW)
+    assert not p.accept(decode(signed(me, ts=NOW)), me.get_public_key().hex(), NOW)
+    assert not p.accept(decode(signed(other, ts=NOW - 2 * 86400)), None, NOW)
+    assert not p.accept(decode(signed(other, ts=NOW + 3600)), None, NOW)
 
 
-def test_welcome_once_a_day_per_peer():
+def test_an_older_status_does_not_overwrite_a_newer_one():
     p = Peers(Store(":memory:"))
-    assert p.should_welcome("SaBot", NOW)
-    p.welcomed("SaBot", NOW)
-    assert not p.should_welcome("sabot", NOW + 3600)
-    assert p.should_welcome("SaBot", NOW + 86401)
+    other = ident()
+    p.update(decode(signed(other, ts=NOW, version="2.1.0")), "SaBot", 2, NOW)
+    p.update(decode(signed(other, ts=NOW - 60, version="2.0.0")), "SaBot", 2, NOW + 1)
+    assert p.rows()[0]["version"] == "2.1.0"
 
 
-def test_hello_at_most_once_a_day_and_kept_across_restarts():
-    store = Store(":memory:")
-    p = Peers(store)
-    assert p.hello_due(NOW)
-    p.said_hello(NOW)
-    assert not Peers(store).hello_due(NOW + 3600)
-    assert Peers(store).hello_due(NOW + 86401)
+def test_load_is_the_busiest_recent_neighbour():
+    p = Peers(Store(":memory:"))
+    p.update(decode(signed(ident(), airtime_s=27, budget_s=36)), "A", 1, NOW)
+    p.update(decode(signed(ident(), airtime_s=9, budget_s=36)), "B", 1, NOW)
+    p.update(decode(signed(ident(), airtime_s=36, budget_s=36)), "Old", 1, NOW - 4 * 3600)
+    assert p.load(NOW) == pytest.approx(0.75)
+
+
+def test_status_due():
+    p = Peers(Store(":memory:"))
+    assert p.status_due(NOW, start=True)
+    p.status_sent(NOW)
+    assert not p.status_due(NOW + 1800, start=True)
+    assert p.status_due(NOW + 3601, start=True)
+    assert not p.status_due(NOW + 3601)
+    assert p.status_due(NOW + 3601, busy=True)
+    assert p.status_due(NOW + 6 * 3600)
 
 
 # ------------------------------------------------------------------ hub
 
+class SigningClient(FakeClient):
+    def __init__(self, me):
+        super().__init__()
+        self.me = me
+        self.data = []
+
+    async def sign(self, data):
+        return self.me.sign(data)
+
+    async def send_channel_data(self, idx, data_type, payload):
+        self.data.append((idx, data_type, payload))
+        return True
+
+
 @pytest.fixture
 def hub(tmp_path):
     cfg = {"limits": {"user_cooldown_s": 0, "quiet_s": 0, "max_packet_bytes": 255},
-           "channels": [{"idx": 1, "name": "#bot"}]}
+           "channels": [{"idx": 1, "name": "#bot"}],
+           "notify": {"targets": [{"kind": "channel", "channel": "#bot"}],
+                      "events": {"update": True}}}
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     h = Hub(tmp_path / "config.json", tmp_path)
-    h.client = FakeClient()
+    me = ident()
+    h.client = SigningClient(me)
     h.slots = {1: {"name": "#bot", "ok": True}, 4: {"name": "#openbot", "ok": True}}
     h.correlator.channel_hashes[1] = chan_hash("#bot")
-    h.correlator.channel_hashes[4] = chan_hash("#openbot")
-    h.node.update(name="LibertyHillBot")
-    h._rand = lambda: 0.0
+    h.node.update(name="LibertyHillBot", pubkey=me.get_public_key().hex())
     return h
 
 
-def texts(h):
-    return [(j.channel_idx, j.text) for j in h.tx._jobs]
+async def test_a_verified_status_is_recorded_with_its_advert_name(hub):
+    other = ident()
+    hub.store.upsert_node(other.get_public_key().hex(), name="SaBot", type="chat")
+    await hub._on_channel_data(4, DATA_TYPE, signed(other), 6.0, 2)
+    (row,) = hub.peers.rows()
+    assert (row["name"], row["version"], row["hops"]) == ("SaBot", "2.0.0", 2)
 
 
-async def on_openbot(h, text):
-    from .helpers import channel_msg, grp_frame
-    raw, pl = grp_frame(text, channel="#openbot")
-    await h._on_raw_frame(raw, 6.0, -90)
-    await h._on_message(channel_msg(text, pl, idx=4))
+async def test_an_unknown_key_is_named_by_its_prefix(hub):
+    other = ident()
+    await hub._on_channel_data(4, DATA_TYPE, signed(other), 6.0, 0)
+    assert hub.peers.rows()[0]["name"] == other.get_public_key().hex()[:8]
 
 
-async def test_says_hello_once_on_connect(hub):
-    hub._say_hello()
-    hub._say_hello()
-    from openhop_openbot import __version__
-    assert texts(hub) == [(4, hello_text(__version__))]
+@pytest.mark.parametrize("idx,dtype", [(1, DATA_TYPE), (4, 0x1234)])
+async def test_other_channels_and_types_are_ignored(hub, idx, dtype):
+    await hub._on_channel_data(idx, dtype, signed(ident()), 6.0, 0)
+    assert hub.peers.rows() == []
 
 
-async def test_no_hello_without_the_channel(hub):
+async def test_forged_and_own_statuses_are_ignored(hub):
+    bad = bytearray(signed(ident()))
+    bad[45] ^= 1
+    await hub._on_channel_data(4, DATA_TYPE, bytes(bad), 6.0, 0)
+    await hub._on_channel_data(4, DATA_TYPE, signed(hub.client.me), 6.0, 0)
+    assert hub.peers.rows() == []
+
+
+async def test_a_busy_neighbour_slows_this_bot_down(hub):
+    await hub._on_channel_data(4, DATA_TYPE, signed(ident(), airtime_s=36, budget_s=36), 6.0, 1)
+    assert hub.etiquette.load_factor == 2.0
+
+
+async def test_a_newer_version_nearby_tells_the_operator_once(hub):
+    for _ in range(2):
+        await hub._on_channel_data(4, DATA_TYPE, signed(ident(), version="99.0.0"), 6.0, 1)
+    notes = [j.text for j in hub.tx._jobs if j.kind == "notify"]
+    assert len(notes) == 1 and "99.0.0" in notes[0] and __version__ in notes[0]
+
+
+async def test_sends_a_signed_status_on_openbot(hub):
+    await hub._send_status(start=True)
+    (job,) = list(hub.tx._jobs)
+    assert job.channel_idx == 4 and job.data_type == DATA_TYPE and job.kind == "status"
+    st = decode(job.data)
+    assert st["pubkey"] == hub.node["pubkey"] and st["version"] == __version__
+    assert st["budget_s"] == 36 and st["active"] is True
+    await hub._send_status(start=True)                     # not again within the hour
+    assert len(hub.tx) == 1
+    assert await hub._transmit(job)
+    assert hub.client.data == [(4, DATA_TYPE, job.data)]
+
+
+async def test_no_status_without_the_channel(hub):
     del hub.slots[4]
-    hub._say_hello()
-    assert texts(hub) == []
+    await hub._send_status(start=True)
+    assert len(hub.tx) == 0
 
 
-async def test_a_hello_is_welcomed_once_and_recorded(hub):
-    from openhop_openbot import __version__
-    await on_openbot(hub, "SaBot: " + hello_text("2.0.0"))
-    await on_openbot(hub, "SaBot: " + hello_text("2.0.0"))
-    jobs = list(hub.tx._jobs)
-    assert [(j.channel_idx, j.text) for j in jobs] == [(4, welcome_text("SaBot", __version__))]
-    assert jobs[0].yield_to is None
-    assert 5 <= jobs[0].not_before - __import__("time").monotonic() + 0.5 <= 61
-    assert hub.peers.rows()[0]["name"] == "SaBot"
-
-
-async def test_a_welcome_records_the_bot_that_sent_it(hub):
-    await on_openbot(hub, "SaBot: " + welcome_text("LibertyHillBot", "2.0.0"))
-    assert [(r["name"], r["version"]) for r in hub.peers.rows()] == [("SaBot", "2.0.0")]
-    assert texts(hub) == []
-
-
-async def test_a_hello_on_another_channel_is_ignored(hub):
-    await deliver(hub, "SaBot: " + hello_text("2.0.0"))
-    assert hub.peers.rows() == [] and texts(hub) == []
-
-
-async def test_openbots_command_only_on_openbot(hub):
-    from openhop_openbot import __version__
-    hub.peers.seen("SaBot", "2.0.0", __import__("time").time())
-    await on_openbot(hub, "bob: !openbots")
-    assert texts(hub) == [(4, "openbots: LibertyHillBot %s (me), SaBot 2.0.0" % __version__)]
+async def test_openbots_command_lists_verified_bots_only_on_openbot(hub):
+    from .helpers import channel_msg, grp_frame
+    other = ident()
+    hub.store.upsert_node(other.get_public_key().hex(), name="SaBot", type="chat")
+    await hub._on_channel_data(4, DATA_TYPE, signed(other), 6.0, 1)
+    hub.correlator.channel_hashes[4] = chan_hash("#openbot")
+    raw, pl = grp_frame("bob: !openbots", channel="#openbot")
+    await hub._on_raw_frame(raw, 6.0, -90)
+    await hub._on_message(channel_msg("bob: !openbots", pl, idx=4))
+    assert [j.text for j in hub.tx._jobs] == [
+        "openbots: LibertyHillBot %s (me), SaBot 2.0.0" % __version__]
     hub.tx._jobs.clear()
     await deliver(hub, "bob: !openbots")
-    assert texts(hub) == []
+    assert len(hub.tx) == 0
 
 
 def test_runtime(hub, tmp_path):
     hub._write_runtime()
-    rt = json.loads((tmp_path / "runtime.json").read_text())
-    assert rt["openbots"]["slot"] == 4 and rt["openbots"]["peers"] == []
-
-
-async def test_hello_and_welcome_are_never_split(hub, tmp_path):
-    from openhop_openbot import __version__
-    hub.cfg["limits"]["max_packet_bytes"] = 64           # would split anything long
-    hub.node["name"] = "A Rather Long Bot Name Here"
-    hub._say_hello()
-    await on_openbot(hub, "SaBot: " + hello_text("2.0.0"))
-    got = [j.text for j in hub.tx._jobs]
-    assert got == [hello_text(__version__), welcome_text("SaBot", __version__)]
-    assert all(j.part is None for j in hub.tx._jobs)
+    ob = json.loads((tmp_path / "runtime.json").read_text())["openbots"]
+    assert ob["slot"] == 4 and ob["peers"] == [] and ob["load_factor"] == 1.0

@@ -1825,13 +1825,21 @@ function tabChannels() {
   } });
   const refresh = () => {
     const ob = (rt && rt.openbots) || {};
+    const running = runningVersion();
     const peers = ob.peers || [];
     peersBox.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'OpenBots on #openbot' }),
       h('p', { class: 'hint', text: ob.slot == null
         ? 'Not on #openbot. Add it under "Also join" on the Scope & Regions tab to meet other OpenBots there.'
-        : 'On #openbot (slot ' + ob.slot + '). The bot says hello when it joins and after a restart (at most once a day); other OpenBots welcome it, and it welcomes newcomers. Last hello: ' + (ob.hello_at ? ago(ob.hello_at) : 'not yet') + '. "!openbots" lists them on #openbot.' }),
-      peers.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['OpenBot', 'Version', 'Hops', 'First seen', 'Last seen'].map((t) => h('th', { text: t })))),
-        h('tbody', {}, peers.map((p) => h('tr', {}, h('td', { text: p.name }), h('td', { class: 'mono', text: p.version || '?' }), h('td', { text: p.hops ?? '' }), h('td', { text: ago(p.first_seen) }), h('td', { text: ago(p.last_seen) }))))))
+        : 'On #openbot (slot ' + ob.slot + '). OpenBots there share a signed status (version, uptime, airtime, load) at start and every 6 hours, as channel data that chat apps do not show. Only statuses whose signature checks out are listed. Last status sent: ' + (ob.status_at ? ago(ob.status_at) : 'not yet') + '.' + (ob.load_factor > 1 ? ' Neighbours are busy: this bot waits ' + ob.load_factor.toFixed(1) + 'x as long for quiet air.' : '') }),
+      peers.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['OpenBot', 'Version', 'On', 'Up', 'Airtime (last h)', 'Replies 24 h', 'Dropped 24 h', 'Hops', 'Last status'].map((t) => h('th', { text: t })))),
+        h('tbody', {}, peers.map((p) => {
+          const rel = running && p.version ? cmpVer(p.version, running) : 0;
+          return h('tr', {}, h('td', { title: p.pubkey, text: p.name }),
+            h('td', { class: 'mono' + (rel > 0 ? ' warn' : ''), text: p.version + (rel > 0 ? ' (newer)' : rel < 0 ? ' (older)' : '') }),
+            h('td', { text: p.active ? 'yes' : 'off' }), h('td', { text: dur(p.uptime_s) }),
+            h('td', { text: p.airtime_s.toFixed(1) + ' / ' + p.budget_s + ' s' }), h('td', { text: p.replies }), h('td', { text: p.dropped }),
+            h('td', { text: p.hops ?? '' }), h('td', { text: ago(p.last_seen) }));
+        }))))
         : h('p', { class: 'muted', text: 'No other OpenBots heard yet.' })));
     const x = (rt && rt.discovery) || {};
     const rows = x.channels || [];

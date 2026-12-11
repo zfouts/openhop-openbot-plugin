@@ -165,15 +165,22 @@ CREATE TABLE IF NOT EXISTS chan_samples (
     ts      REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chan_samples_hash ON chan_samples (hash);
--- Other OpenBots heard on #openbot (engine/peers.py).
-CREATE TABLE IF NOT EXISTS openbot_peers (
-    key         TEXT PRIMARY KEY, -- name, case and spacing folded
-    name        TEXT NOT NULL,
-    version     TEXT,
-    first_seen  REAL NOT NULL,
-    last_seen   REAL NOT NULL,
-    hops        INTEGER,
-    welcomed_at REAL
+-- Other OpenBots, from their signed status on #openbot (engine/peers.py).
+DROP TABLE IF EXISTS openbot_peers;
+CREATE TABLE IF NOT EXISTS openbot_bots (
+    pubkey     TEXT PRIMARY KEY,  -- verified: the status was signed by this key
+    name       TEXT NOT NULL,     -- from its advert, when heard
+    version    TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen  REAL NOT NULL,
+    status_ts  REAL NOT NULL,     -- the time inside the status
+    hops       INTEGER,
+    uptime_s   INTEGER NOT NULL,
+    active     INTEGER NOT NULL,
+    airtime_s  REAL NOT NULL,
+    budget_s   INTEGER NOT NULL,
+    replies    INTEGER NOT NULL,
+    dropped    INTEGER NOT NULL
 );
 -- Small facts the bot keeps across restarts.
 CREATE TABLE IF NOT EXISTS kv (
@@ -702,31 +709,37 @@ class Store:
         self._x("INSERT INTO kv (key, value) VALUES (?,?) "
                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
 
-    def peer_seen(self, key: str, name: str, version: Optional[str], ts: float,
-                  hops: Optional[int], cap: int) -> None:
+    def node_name(self, pubkey: str) -> Optional[str]:
+        rows = self._q("SELECT name FROM nodes WHERE pubkey = ?", (str(pubkey).lower(),))
+        return (rows[0]["name"] or None) if rows else None
+
+    def bot_seen(self, st: Dict[str, Any], name: str, hops: Optional[int], now: float,
+                 cap: int) -> None:
         with self._lock:
-            self._x("""INSERT INTO openbot_peers (key, name, version, first_seen, last_seen, hops)
-                       VALUES (?,?,?,?,?,?) ON CONFLICT (key) DO UPDATE SET
-                       name = excluded.name, last_seen = max(last_seen, excluded.last_seen),
-                       version = coalesce(excluded.version, version),
-                       hops = coalesce(excluded.hops, hops)""",
-                    (key, name, version, ts, ts, hops))
-            self._x("""DELETE FROM openbot_peers WHERE key NOT IN
-                       (SELECT key FROM openbot_peers ORDER BY last_seen DESC LIMIT ?)""", (cap,))
+            self._x("""INSERT INTO openbot_bots (pubkey, name, version, first_seen, last_seen,
+                       status_ts, hops, uptime_s, active, airtime_s, budget_s, replies, dropped)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT (pubkey) DO UPDATE SET name = excluded.name,
+                       version = excluded.version, last_seen = excluded.last_seen,
+                       status_ts = excluded.status_ts, hops = excluded.hops,
+                       uptime_s = excluded.uptime_s, active = excluded.active,
+                       airtime_s = excluded.airtime_s, budget_s = excluded.budget_s,
+                       replies = excluded.replies, dropped = excluded.dropped
+                       WHERE excluded.status_ts >= openbot_bots.status_ts""",
+                    (st["pubkey"], name, st["version"], now, now, st["ts"], hops,
+                     st["uptime_s"], int(st["active"]), st["airtime_s"], st["budget_s"],
+                     st["replies"], st["dropped"]))
+            self._x("""DELETE FROM openbot_bots WHERE pubkey NOT IN
+                       (SELECT pubkey FROM openbot_bots ORDER BY last_seen DESC LIMIT ?)""",
+                    (cap,))
 
-    def peer_rows(self) -> List[Dict[str, Any]]:
-        return [_row(r) for r in self._q(
-            "SELECT name, version, first_seen, last_seen, hops FROM openbot_peers "
-            "ORDER BY last_seen DESC")]
-
-    def peer_welcomed_at(self, key: str) -> Optional[float]:
-        rows = self._q("SELECT welcomed_at FROM openbot_peers WHERE key = ?", (key,))
-        return rows[0]["welcomed_at"] if rows else None
-
-    def peer_set_welcomed(self, key: str, ts: float) -> None:
-        self._x("""INSERT INTO openbot_peers (key, name, first_seen, last_seen, welcomed_at)
-                   VALUES (?,?,?,?,?) ON CONFLICT (key) DO UPDATE
-                   SET welcomed_at = excluded.welcomed_at""", (key, key, ts, ts, ts))
+    def bot_rows(self) -> List[Dict[str, Any]]:
+        out = []
+        for r in self._q("SELECT * FROM openbot_bots ORDER BY last_seen DESC"):
+            d = _row(r)
+            d["active"] = bool(d["active"])
+            out.append(d)
+        return out
 
     def chan_hidden_rows(self) -> List[str]:
         return [r["name"] for r in self._q("SELECT name FROM chan_hidden")]

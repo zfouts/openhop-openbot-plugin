@@ -593,14 +593,14 @@ def fn_channels(ctx, arg):
 
 
 def fn_openbots(ctx, arg):
-    """The OpenBots heard on #openbot in the last 7 days, this one first."""
+    """The OpenBots whose signed status was heard on #openbot in the last 7 days,
+    this one first."""
     peers = ctx.get("peers")
     me = str(ctx.get("gateway") or "this bot")
     items = ["%s %s (me)" % (me, __version__)]
     if peers is not None:
         for r in peers.recent():
-            if r["name"].casefold() != me.casefold():
-                items.append("%s %s" % (r["name"], r["version"] or "?"))
+            items.append("%s %s" % (r["name"], r["version"]))
     return "openbots: " + ", ".join(items)
 
 

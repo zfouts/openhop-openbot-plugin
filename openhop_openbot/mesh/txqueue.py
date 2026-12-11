@@ -47,6 +47,8 @@ class TxJob:
     group: Optional[int] = None            # parts of one text share a group (engine/parts.py)
     part: Optional[Tuple[int, int]] = None  # (n, N)
     group_rest: Tuple[str, ...] = ()       # part 1 only: the later parts, for the airtime budget
+    data: Optional[bytes] = None           # channel data (GRP_DATA) instead of text
+    data_type: int = 0
 
     def __post_init__(self) -> None:
         if self.asked_at is None:

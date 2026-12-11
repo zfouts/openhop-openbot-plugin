@@ -67,6 +67,7 @@ from .mesh.frames import (
     hashtag_secret,
     region_key,
 )
+from .mesh import beacon
 from .mesh.discovery import Discovery, tags
 from .mesh.etiquette import HOUR_S, Etiquette, command_yields, mentions, name_key
 from .mesh.regionwatch import RegionWatch
@@ -203,6 +204,7 @@ class Hub:
         self.client.on_message = self._on_message
         self.client.on_advert = self._on_advert
         self.client.on_raw_frame = self._on_raw_frame
+        self.client.on_channel_data = self._on_channel_data
 
         self.correlator = FrameCorrelator()
         self.region_keys: Dict[str, bytes] = {}
@@ -529,6 +531,7 @@ class Hub:
             asyncio.create_task(self._corescope_loop(), name="corescope-regions"),
             asyncio.create_task(self._update_loop(), name="update-check"),
             asyncio.create_task(self._discovery_loop(), name="channel-discovery"),
+            asyncio.create_task(self._status_loop(), name="openbot-status"),
         ]
         try:
             await self._stop.wait()
@@ -645,7 +648,7 @@ class Hub:
                         self.correlator.channel_hashes.setdefault(
                             idx, channel_hash_byte(hashtag_secret(name)))
         await self._join_channels(empty)
-        self._say_hello()               # once a day at most, and only on #openbot
+        asyncio.ensure_future(self._send_status(start=True))   # on #openbot, at most hourly
         self._dirty.set()
         return [{"idx": i, **s} for i, s in sorted(self.slots.items())]
 
@@ -782,8 +785,6 @@ class Hub:
                               path=">".join(req.hops) or None, ts=req.ts)
         if req.hops:
             self.store.record_chain(req.hops)
-        if self._on_openbot_message(req):
-            return
         cmd = self.engine.find_command(req.text)
         if not req.is_dm and not self._is_me(req.sender):
             for name in mentions(req.text):
@@ -868,8 +869,7 @@ class Hub:
                                dm=dm, scoped=not dm and scope != b"")
         return parts.split(text, room, max_parts)
 
-    def _put_text(self, job: TxJob, remember: Optional[Request] = None,
-                  split: bool = True) -> List[TxJob]:
+    def _put_text(self, job: TxJob, remember: Optional[Request] = None) -> List[TxJob]:
         """Queue ``job``, as numbered parts when its text is too long for one
         packet. The parts share a group: part 1 is budgeted for all of them,
         and if any is not sent the rest are cancelled (_on_tx_result).
@@ -878,9 +878,6 @@ class Hub:
         a part again."""
         if not self.active:
             return []
-        if not split:                   # one frame whatever its size (#openbot hello/welcome)
-            job.text = clamp_bytes(job.text)
-            return [job] if self.tx.put(job) else []
         texts = self._split(job.text, dm=job.dm_prefix is not None, scope=job.scope)
         if len(texts) == 1:
             job.text = texts[0]
@@ -943,50 +940,92 @@ class Hub:
 
     # ----------------------------------------------------- #openbot peers ---
 
-    def _hello_at(self) -> Optional[float]:
-        v = self.store.kv_get("openbot_hello_at")
-        try:
-            return float(v) if v is not None else None
-        except ValueError:
-            return None
-
     def _openbot_slot(self) -> Optional[int]:
         return next((i for i, s in sorted(self.slots.items())
                      if str(s.get("name") or "").lower() == openbots.CHANNEL and s.get("ok")),
                     None)
 
-    def _say_hello(self) -> None:
-        """Hello on #openbot: after joining or a restart, at most once a day."""
-        idx = self._openbot_slot()
-        if idx is None or not self.active or not self.peers.hello_due():
-            return
-        # Never in parts: other OpenBots recognise the hello by its exact text.
-        if self._put_text(TxJob(text=openbots.hello_text(__version__), channel_idx=idx,
-                                label="openbot:hello", kind="announce"), split=False):
-            self.peers.said_hello()
-            self.log_activity("announce", channel=openbots.CHANNEL, detail="hello")
+    def _status_fields(self, now: float) -> Dict[str, Any]:
+        """What this bot reports about itself (mesh/beacon.py)."""
+        replies = dropped = 0
+        with contextlib.suppress(Exception):
+            for r in self.store.tx_rows(now - 86400, now + 1):
+                if r["outcome"] == "sent" and r["kind"] in ("reply", "follow-up"):
+                    replies += 1
+                elif r["outcome"] in ("dropped", "failed"):
+                    dropped += 1
+        return {"version": __version__, "uptime_s": now - self.started_at,
+                "active": self.active, "airtime_s": self.etiquette.used(now),
+                "budget_s": self.etiquette.tx_airtime_s_per_hour, "replies": replies,
+                "dropped": dropped}
 
-    def _on_openbot_message(self, req: Request) -> bool:
-        """A hello or welcome on #openbot: record the OpenBot that posted it,
-        and welcome a newcomer (once a day each). True when it was one."""
-        if req.is_dm or str(req.channel).lower() != openbots.CHANNEL or self._is_me(req.sender):
+    async def _send_status(self, start: bool = False) -> bool:
+        """A signed status on #openbot: at start (at most hourly), every 6 h, and
+        when this bot passes half its airtime budget (at most hourly)."""
+        idx = self._openbot_slot()
+        pub = self.node.get("pubkey")
+        if idx is None or not self.active or not pub or not self.client.is_connected():
             return False
-        got = openbots.parse(req.text)
-        if got is None:
+        now = time.time()
+        fields = self._status_fields(now)
+        busy = fields["airtime_s"] >= openbots.BUSY_SHARE * max(fields["budget_s"], 1)
+        if not self.peers.status_due(now, start=start, busy=busy):
             return False
-        kind, _, version = got
-        self.peers.seen(req.sender, version, hops=req.hops_n)
-        self.log_activity("info", channel=req.channel, sender=req.sender,
-                          detail="OpenBot %s (%s)" % (version or "?", kind))
-        if kind == "hello" and self.active and self.peers.should_welcome(req.sender):
-            lo, hi = openbots.WELCOME_DELAY_S
-            job = TxJob(text=openbots.welcome_text(req.sender, __version__),
-                        channel_idx=req.channel_idx, label="openbot:welcome", kind="reply",
-                        not_before=time.monotonic() + lo + self._rand() * (hi - lo))
-            if self._put_text(job, split=False):
-                self.peers.welcomed(req.sender)
-        self._dirty.set()
+        try:
+            body = beacon.unsigned_status(bytes.fromhex(pub), int(now), **fields)
+            sig = await self.client.sign(body)
+            if sig is None:
+                logger.warning("the companion would not sign the #openbot status")
+                return False
+            payload = beacon.sign_payload(body, sig)
+        except Exception as exc:
+            logger.error("#openbot status failed: %s", exc, exc_info=True)
+            return False
+        if not self.tx.put(TxJob(text="", data=payload, data_type=beacon.DATA_TYPE,
+                                 channel_idx=idx, label="openbot:status", kind="status")):
+            return False
+        self.peers.status_sent(now)
+        logger.info("#openbot status queued (%d bytes)", len(payload))
         return True
+
+    async def _status_loop(self) -> None:
+        while not await self._sleep(60.0):
+            with contextlib.suppress(Exception):
+                await self._send_status()
+
+    async def _on_channel_data(self, idx: int, data_type: int, payload: bytes, snr: float,
+                               path_len: int) -> None:
+        """Another OpenBot's signed status on #openbot (mesh/beacon.py)."""
+        if data_type != beacon.DATA_TYPE or idx != self._openbot_slot():
+            return
+        st = beacon.decode(payload)
+        if st is None:
+            logger.info("#openbot: a status that does not verify; ignored")
+            return
+        if not self.peers.accept(st, self.node.get("pubkey")):
+            return
+        name = self.store.node_name(st["pubkey"]) or st["pubkey"][:8]
+        hops = 0 if path_len in (0, 0xFF) else path_len & 0x3F
+        self.peers.update(st, name, hops)
+        self.etiquette.set_load(self.peers.load())
+        self.log_activity("info", channel=openbots.CHANNEL, sender=name,
+                          detail="OpenBot %s status (verified)" % st["version"])
+        self._peer_version_notice(name, st["version"])
+        self._dirty.set()
+
+    def _peer_version_notice(self, name: str, version: str) -> None:
+        """Tell the operator, once per version, that a neighbour runs a newer OpenBot."""
+        if not newer(version, __version__):
+            return
+        told = self.notify_state.get("peer_version")
+        if told and not newer(version, told):
+            return
+        out = self.notify("update", "OpenBot %s is running nearby (%s); you're on %s."
+                          % (version, name, __version__), key="peer:" + version)
+        if out.get("sent"):
+            self.notify_state["peer_version"] = version
+            with contextlib.suppress(OSError):
+                atomic_write_json(self.notify_state_path, self.notify_state)
 
     # ----------------------------------------------------------- backups ---
 
@@ -1276,6 +1315,8 @@ class Hub:
     async def _transmit(self, job: TxJob) -> bool:
         if not self.client.is_connected():
             return False
+        if job.data is not None:
+            return await self.client.send_channel_data(job.channel_idx, job.data_type, job.data)
         if job.dm_prefix is not None:
             return await self.client.send_text_message(job.dm_prefix, job.text)
         return await self.client.send_channel_message(job.channel_idx, job.text, scope=job.scope)
@@ -1314,8 +1355,7 @@ class Hub:
                                 % (TX_FAIL_N, TX_FAIL_WINDOW_S // 60, why), key="tx",
                                 every_s=PROBLEM_EVERY_S)
         dm = job.dm_prefix is not None
-        nbytes = airtime.text_packet_bytes(job.text, node_name=str(self.node.get("name") or ""),
-                                           dm=dm, scoped=bool(job.scope))
+        nbytes = self._job_bytes(job)
         channel = "dm" if dm else str((self.slots.get(job.channel_idx) or {}).get("name")
                                       or job.channel_idx)
         outcome = "sent" if ok else ("dropped" if why in ("queue full", "stale") or yielded
@@ -1337,13 +1377,19 @@ class Hub:
         except Exception as exc:
             logger.error("could not record a transmission: %s", exc)
 
+    def _job_bytes(self, job: TxJob, text: Optional[str] = None) -> int:
+        """The packet size of ``job`` (or of another part's ``text``)."""
+        if job.data is not None and text is None:
+            return airtime.data_packet_bytes(len(job.data), scoped=bool(job.scope))
+        return airtime.text_packet_bytes(job.text if text is None else text,
+                                         node_name=str(self.node.get("name") or ""),
+                                         dm=job.dm_prefix is not None, scoped=bool(job.scope))
+
     def _job_airtime_s(self, job: TxJob) -> Optional[float]:
         """Estimated time on air for ``job``, None when the radio is not known."""
         total = 0.0
-        for text in (job.text, *job.group_rest):     # part 1 pays for the whole reply
-            nbytes = airtime.text_packet_bytes(text, node_name=str(self.node.get("name") or ""),
-                                               dm=job.dm_prefix is not None,
-                                               scoped=bool(job.scope))
+        sizes = [self._job_bytes(job)] + [self._job_bytes(job, t) for t in job.group_rest]
+        for nbytes in sizes:                         # part 1 pays for the whole reply
             ms = airtime.airtime_ms(nbytes, self.node.get("radio"), self._preamble())
             if ms is None:
                 return None
@@ -1825,7 +1871,8 @@ class Hub:
             "regions_seen": dict(self.regions_seen),
             "regions": self._regions_runtime(),
             "openbots": {"slot": self._openbot_slot(),
-                         "hello_at": self._hello_at(),
+                         "status_at": self.peers.status_at(),
+                         "load_factor": self.etiquette.load_factor,
                          "peers": self.peers.rows()},
             "discovery": {**self.discovery.summary(),
                           "corescope": {"enabled": self._cs_names_client() is not None,

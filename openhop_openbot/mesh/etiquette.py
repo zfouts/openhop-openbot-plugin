@@ -87,12 +87,23 @@ class Etiquette:
         self.yielded = 0
         self.capped = 0
         self.quiet_waits = 0
+        self.load_factor = 1.0          # set_load: nearby OpenBots' airtime use
 
     def configure(self, limits: Mapping[str, Any]) -> None:
         for key, (default, lo, hi) in LIMITS.items():
             v = (limits or {}).get(key)
             ok = isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
             setattr(self, key, float(v) if ok else default)
+
+    def set_load(self, ratio: float) -> None:
+        """Nearby OpenBots' busiest airtime use as a share of their budget
+        (their signed status, mesh/beacon.py). Past half, this bot waits up to
+        twice as long for quiet air and before a yielding reply."""
+        try:
+            r = float(ratio)
+        except (TypeError, ValueError):
+            r = 0.0
+        self.load_factor = 1.0 + max(0.0, min(1.0, (r - 0.5) / 0.5))
 
     # --------------------------------------------------------- what we hear
 
@@ -126,7 +137,7 @@ class Etiquette:
     def reply_delay(self, hops: Optional[int], rnd: float) -> float:
         """How long a yielding reply waits: per hop, plus ``rnd`` (0-1) of the jitter."""
         n = YIELD_MAX_HOPS if hops is None else min(max(int(hops), 0), YIELD_MAX_HOPS)
-        return n * self.yield_hop_s + rnd * self.yield_jitter_s
+        return (n * self.yield_hop_s + rnd * self.yield_jitter_s) * self.load_factor
 
     # --------------------------------------------------------------- verdict
 
@@ -137,14 +148,15 @@ class Etiquette:
             if ans is not None and ans[0] >= job.asked_at and now - ans[0] <= ANSWER_KEEP_S:
                 self.yielded += 1
                 return Verdict("drop", reason="answered by %s" % ans[1])
-        if self.quiet_s > 0 and self._last_heard is not None:
+        quiet = self.quiet_s * self.load_factor
+        if quiet > 0 and self._last_heard is not None:
             since = now - self._last_heard
-            if since < self.quiet_s:
+            if since < quiet:
                 if job.quiet_since is None:
                     job.quiet_since = now
                     self.quiet_waits += 1
                 if now - job.quiet_since < self.quiet_max_s:
-                    return Verdict("wait", wait_s=self.quiet_s - since)
+                    return Verdict("wait", wait_s=quiet - since)
         cost = self.cost(job)
         cost = UNKNOWN_AIRTIME_S if cost is None else cost
         if self.used(wall) + cost > self.tx_airtime_s_per_hour:

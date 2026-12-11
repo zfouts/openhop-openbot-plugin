@@ -38,6 +38,12 @@ def text_packet_bytes(text: str, *, node_name: str = "", dm: bool = False,
     return 1 + (4 if scoped else 0) + 1 + 1 + 2 + _blocks(5 + body)
 
 
+def data_packet_bytes(n: int, *, scoped: bool = False) -> int:
+    """Channel data (GRP_DATA): header | transport codes (when scoped) | path_len |
+    channel hash | MAC (2) | AES blocks over type (2), length (1) and the data."""
+    return 1 + (4 if scoped else 0) + 1 + 1 + 2 + _blocks(3 + int(n))
+
+
 def advert_packet_bytes(name: str, has_position: bool) -> int:
     return 1 + 1 + 32 + 4 + 64 + 1 + (8 if has_position else 0) + len(name.encode("utf-8"))
 

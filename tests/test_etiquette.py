@@ -205,3 +205,18 @@ def test_config_checks_command_yield():
     by_id = {c["id"]: c for c in cfg["commands"]}
     assert by_id["a"]["yield"] is None and by_id["b"]["yield"] is False
     assert any("command a" in p and "yield" in p for p in problems)
+
+
+# ---------------------------------------------------------------- neighbours' load
+
+def test_a_busy_neighbourhood_stretches_quiet_air_and_reply_delay():
+    e = make(quiet_s=2, yield_hop_s=2, yield_jitter_s=0)
+    e.set_load(0.4)
+    assert e.load_factor == 1.0
+    e.set_load(0.75)
+    assert e.load_factor == pytest.approx(1.5)
+    assert e.reply_delay(2, 0.0) == pytest.approx(6.0)
+    e.heard(100.0)
+    assert e.clear(Job(), 102.5, WALL).action == "wait"          # 3 s of quiet needed now
+    e.set_load(5)
+    assert e.load_factor == 2.0

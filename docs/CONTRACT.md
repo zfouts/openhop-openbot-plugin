@@ -76,19 +76,46 @@ written. With no empty slot the channel is skipped and an `error` activity
 says so. `#openbot` is joined by default (a config saved without `join` gets
 it); `[]` joins nothing.
 
-**OpenBots on #openbot.** In the slot named `#openbot`, after provisioning
-(on connect, or after a channel change) and at most once every 24 hours
-(kept in `openbot.db`), the bot posts `Hello #openbot, I am online and ready
-to help the mesh (OpenBot <version>)`. A bot that hears a hello there records
-its sender as an OpenBot and answers, after a random 5-60 s wait,
-`@[<sender>] welcome, OpenBot <version> here`, at most once a day per sender;
-a welcome heard records its poster too. Both always go out as one message,
-never in parts (they are recognised by their exact text). Neither counts as a
-command or yields.
-Turned off, the bot records but says nothing. The default `openbots` command
-(`!openbots`, only on #openbot, reply `{openbots}`) answers `openbots:
-LibertyHillBot 2.0.0 (me), SaBot 2.0.0` (heard in the last 7 days). Names are
-what posters call themselves, so the list is a courtesy, not proof.
+**OpenBots on #openbot.** OpenBots on the channel named `#openbot` share a
+signed status, as MeshCore channel data (`GRP_DATA`, data type `0x4F42`):
+chat apps show channel data nowhere, so people on #openbot see nothing, but
+nothing is hidden either. Anyone can read, check or send one:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | protocol, `1` |
+| 1 | 1 | type, `1` = status |
+| 2 | 4 | unix time (little-endian, as all integers) |
+| 6 | 32 | the sender's MeshCore public key |
+| 38 | 1 | flags: bit 0 = turned on |
+| 39 | 1 | version length *n* (at most 24), then *n* bytes of ASCII version |
+| 40+*n* | 4 | uptime, seconds |
+| | 2 | airtime used in the last hour, tenths of a second |
+| | 2 | hourly airtime budget, seconds |
+| | 2 | replies sent in 24 h |
+| | 2 | frames dropped or failed in 24 h |
+| | | (later versions may add fields here; readers ignore them) |
+| end − 64 | 64 | Ed25519 signature over every byte before it |
+
+The companion signs it with the bot's own identity key (MeshCore
+`CMD_SIGN_*`; the private key stays in openHop). A bot accepts a status only
+if the signature verifies against the key inside it, its time is within the
+last 24 hours and at most 10 minutes ahead, and the key isn't its own. The
+name shown is the one in that key's advert, when the radio heard one (else
+the key's first 8 hex digits).
+
+A bot sends its status after connecting (unless it sent one in the last
+hour), every 6 hours, and when its own airtime passes half its budget (at
+most hourly). From what it hears it:
+
+- lists the other OpenBots (page, `runtime.openbots`, and `!openbots`, the
+  default `openbots` command that answers only on #openbot: `openbots:
+  LibertyHillBot 2.0.0 (me), SaBot 2.0.0`, statuses from the last 7 days);
+- backs off when a neighbour that reported in the last 3 hours used over half
+  its budget: quiet air and the wait before yielding replies grow up to 2x
+  (at a full budget);
+- tells the operator (`update` event), once per version, when a neighbour runs
+  a newer OpenBot.
 
 ### Radio
 
@@ -593,9 +620,12 @@ comes back as the action's error.
   "notify": {"sent": 3, "dropped": 0},
   "tx": {"airtime_hour_s": 4.2, "budget_s": 36, "yielded": 1, "capped": 0,
          "quiet_waits": 7},
-  "openbots": {"slot": 4, "hello_at": 1731170000,
-               "peers": [{"name": "SaBot", "version": "2.0.0", "first_seen": 1731100000,
-                          "last_seen": 1731170000, "hops": 3}]},
+  "openbots": {"slot": 4, "status_at": 1731170000, "load_factor": 1.0,
+               "peers": [{"pubkey": "<64 hex>", "name": "SaBot", "version": "2.0.0",
+                          "first_seen": 1731100000, "last_seen": 1731170000,
+                          "status_ts": 1731169990, "hops": 3, "uptime_s": 86400,
+                          "active": true, "airtime_s": 4.2, "budget_s": 36,
+                          "replies": 12, "dropped": 0}]},
   "discovery": {"enabled": true, "private_7d": 2, "candidates": 61, "samples": 40,
                 "channels": [{"name": "#houston", "source": "onair", "added_by": "bob",
                               "first_heard": 1731100000, "last_heard": 1731170000,
