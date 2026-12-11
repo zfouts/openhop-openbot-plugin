@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from ..mesh.frames import REGION_DIRECT, REGION_UNKNOWN, REGION_UNSCOPED, canonical_region
 from . import moderation as mod
+from . import parts
 from .builtins import BUILTINS
 from .templates import render
 
@@ -340,8 +341,9 @@ class Engine:
                     return self._capped(cid, req, key, "requester rate limit (%d per %gs)"
                                         % (max_n, window), now)
 
-        ctx = self.context(req, args=req.text[len(trig):].strip())
-        reply = render(str(cmd.get("reply") or ""), ctx, BUILTINS)
+        limit = self.text_budget(req)
+        ctx = self.context(req, args=req.text[len(trig):].strip(), max_bytes=limit)
+        reply = render(str(cmd.get("reply") or ""), ctx, BUILTINS, limit=limit)
         if not reply:
             # declined: give the cooldowns back so the next try can answer
             for h in held:
@@ -351,6 +353,16 @@ class Engine:
             return Result(matched=cid, reason="reply rendered empty")
         return Result(matched=cid, reply=reply, extra=list(ctx["extra"]),
                       later=list(ctx["later"]))
+
+    def text_budget(self, req: Request) -> int:
+        """Text bytes a reply to ``req`` may use across all its parts (see
+        engine/parts.py). A reply counts as scoped unless it is forced
+        unscoped: the companion may add its default scope."""
+        packet, max_parts, _ = parts.settings(self.cfg.get("limits") or {})
+        name = str(self.node.get("name") or (self.cfg.get("node") or {}).get("name") or "")
+        scoped = not req.is_dm and self.reply_scope(req.region) != b""
+        room = parts.text_room(packet, node_name=name, dm=req.is_dm, scoped=scoped)
+        return parts.budget(room, max_parts)
 
     def reply_scope(self, region: str) -> Optional[bytes]:
         """Flood scope for a reply to a request that arrived under ``region``.

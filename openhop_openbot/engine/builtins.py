@@ -42,8 +42,15 @@ EIGHTBALL = ["it is certain", "without a doubt", "most likely", "outlook good",
              "very doubtful", "my sources say no", "signs point to yes"]
 
 
-def fits(text: str) -> bool:
-    return len(text.encode("utf-8")) <= MAX_TEXT_BYTES
+def room(ctx: Optional[Dict[str, Any]]) -> int:
+    """Text bytes this reply may use: ``ctx["max_bytes"]`` (all its parts, set
+    by the engine), else one frame."""
+    v = (ctx or {}).get("max_bytes")
+    return int(v) if isinstance(v, int) and v > 0 else MAX_TEXT_BYTES
+
+
+def fits(text: str, ctx: Optional[Dict[str, Any]] = None) -> bool:
+    return len(text.encode("utf-8")) <= room(ctx)
 
 
 def fmt_dist(km: Optional[float], units: str) -> str:
@@ -128,20 +135,21 @@ def map_link(ctx: Dict[str, Any], hops: List[str]) -> Optional[str]:
     return "%s/#/map?packet=%s&hops=%s" % (cs.base, str(pkt).upper(), ",".join(hops))
 
 
-def _fit_hashes(head: str, hops: List[str], link: Optional[str], elide: bool) -> Optional[str]:
+def _fit_hashes(head: str, hops: List[str], link: Optional[str], elide: bool,
+                ctx: Optional[Dict[str, Any]] = None) -> Optional[str]:
     """``head h1,h2,... link`` in one frame. With ``elide``, hashes are dropped
     from the middle (first and last kept, joined by an ellipsis) until it fits.
     None when it cannot fit."""
     tail = " " + link if link else ""
     out = "%s %s%s" % (head, ",".join(hops), tail)
-    if fits(out) or not elide:
-        return out if fits(out) else None
+    if fits(out, ctx) or not elide:
+        return out if fits(out, ctx) else None
     n = len(hops)
     for keep in range(n - 1, 1, -1):
         a = (keep + 1) // 2
         chain = ",".join(hops[:a]) + ELLIPSIS + ",".join(hops[n - (keep - a):])
         out = "%s %s%s" % (head, chain, tail)
-        if fits(out):
+        if fits(out, ctx):
             return out
     return None
 
@@ -171,10 +179,10 @@ def fn_path(ctx: Dict[str, Any], arg: Optional[str]) -> str:
             attempts.append((long_url, False))
     attempts.append((None, True))
     for link, elide in attempts:
-        out = _fit_hashes(head, hops, link, elide)
+        out = _fit_hashes(head, hops, link, elide, ctx)
         if out:
             return out
-    return clamp_bytes("%s %s" % (head, ",".join(hops)))
+    return clamp_bytes("%s %s" % (head, ",".join(hops)), room(ctx))
 
 
 def fn_pathnames(ctx: Dict[str, Any], arg: Optional[str]) -> str:
@@ -202,9 +210,9 @@ def fn_pathnames(ctx: Dict[str, Any], arg: Optional[str]) -> str:
     for width in (0, 10, 6):
         chain = ">".join(_hop_label(h, width) for h in res["hops"])
         out = "%s %s" % (head, chain)
-        if fits(out):
+        if fits(out, ctx):
             return out
-    return clamp_bytes("%s %s" % (head, ">".join(h["hash"] for h in res["hops"])))
+    return clamp_bytes("%s %s" % (head, ">".join(h["hash"] for h in res["hops"])), room(ctx))
 
 
 def _with_corescope(corescope, hops: List[str], local):
@@ -321,7 +329,7 @@ def fn_new_nodes(ctx, arg):
     names = ctx["store"].new_since(int(time.time()) - 86400)
     if not names:
         return "no new nodes in 24h"
-    return clamp_bytes("new 24h: " + ", ".join(names), MAX_TEXT_BYTES - 20)
+    return clamp_bytes("new 24h: " + ", ".join(names), room(ctx) - 20)
 
 
 def fn_lastmsg(ctx, arg):
@@ -331,7 +339,8 @@ def fn_lastmsg(ctx, arg):
     m = ctx["store"].last_msg(name)
     if not m:
         return "nothing heard from '%s'" % name[:24]
-    return clamp_bytes("%s %s in %s: %s" % (m["sender"], rel_age(m["ts"]), m["channel"], m["text"]))
+    return clamp_bytes("%s %s in %s: %s" % (m["sender"], rel_age(m["ts"]), m["channel"], m["text"]),
+                       room(ctx))
 
 
 def fn_top_talkers(ctx, arg):
@@ -370,7 +379,7 @@ def fn_forecast(ctx, arg):
     wcfg = (ctx.get("cfg") or {}).get("weather") or {}
     units = pick_units(wcfg.get("units") or "auto", place.country, ctx.get("units") or "metric")
     out = w.forecast_text(place.lat, place.lon, units=units,
-                          limit_bytes=MAX_TEXT_BYTES - len(place.label.encode()) - 2)
+                          limit_bytes=room(ctx) - len(place.label.encode()) - 2)
     return "%s: %s" % (place.label, out)
 
 
@@ -408,7 +417,7 @@ def fn_help(ctx, arg):
     if not cmds:
         return "no commands"
     out = "cmds: " + " ".join(cmds)
-    return out if fits(out) else clamp_bytes(out)
+    return out if fits(out, ctx) else clamp_bytes(out, room(ctx))
 
 
 def fn_uptime(ctx, arg):
