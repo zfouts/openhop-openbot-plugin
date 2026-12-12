@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="OpenBot" width="360"></p>
+
 # openhop-openbot-plugin
 
 **OpenBot** is a MeshCore command bot that runs as a plugin on your

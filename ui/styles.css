@@ -40,6 +40,7 @@ a:hover { text-decoration-thickness: 2px; }
 .top { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; justify-content: space-between;
   padding: var(--s3) var(--s4); background: var(--surface); border-bottom: 1px solid var(--border); }
 .brand, .actions { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+.brand .logo { width: 32px; height: 32px; border-radius: 8px; }
 .dirty { color: var(--warn); font-weight: 600; }
 
 button, .btn { font: inherit; color: var(--text); background: var(--surface2); border: 1px solid var(--border);

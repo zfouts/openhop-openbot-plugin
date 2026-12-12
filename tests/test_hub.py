@@ -144,7 +144,7 @@ def test_manifest_matches_defaults_and_ships_ui():
     assert tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"] == __version__
     assert (root / manifest["ui"]["entry"]).is_file()
     pyproject = (root / "pyproject.toml").read_text()
-    for f in ("ui/index.html", "ui/app.js", "ui/styles.css"):
+    for f in ("ui/index.html", "ui/app.js", "ui/styles.css", "ui/icon.png"):
         assert (root / f).is_file() and f in pyproject
 
 

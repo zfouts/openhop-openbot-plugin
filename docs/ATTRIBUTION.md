@@ -55,6 +55,12 @@ companion protocol and packet formats (MeshCore is MIT licensed) and runs as a
 plugin of openHop Repeater ([openhop-dev](https://github.com/openhop-dev)).
 The page loads nothing from other sites: no web fonts, scripts or map tiles.
 
+## Logo
+
+The OpenBot logo (`assets/logo.png`, and the icon cropped from it,
+`assets/icon.png` and `ui/icon.png`) was generated with Google Gemini for this
+project.
+
 ## Acknowledgements
 
 - [Dhovin's meshhub-bot-openhop](https://github.com/Dhovin/meshhub-bot-openhop/)
