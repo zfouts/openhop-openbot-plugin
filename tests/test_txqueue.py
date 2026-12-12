@@ -82,7 +82,9 @@ def test_job_defaults():
 
 def test_cancel_removes_and_reports_matching_jobs():
     results = []
-    q = TxQueue(lambda job: None, on_result=lambda job, ok, why: results.append((job.text, ok, why)))
+    q = TxQueue(
+        lambda job: None, on_result=lambda job, ok, why: results.append((job.text, ok, why))
+    )
     for t, g in (("a", 1), ("b", 1), ("c", 2)):
         q.put(TxJob(text=t, group=g))
     assert q.cancel(lambda j: j.group == 1) == 2

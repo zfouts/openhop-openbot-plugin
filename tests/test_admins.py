@@ -1,6 +1,5 @@
 """Admins skip the cooldowns and per-sender limits."""
 
-import pytest
 
 from openhop_openbot.config import deep_merge, defaults, validate as _validate
 from openhop_openbot.engine.bot import Request

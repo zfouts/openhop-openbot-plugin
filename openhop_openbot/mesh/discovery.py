@@ -77,7 +77,8 @@ class Discovery:
         self.enabled = False
         self._static: Dict[str, Tuple[str, str]] = {}           # name -> (source, by)
         self._cands: Dict[str, Tuple[str, str, float]] = {}     # name -> (source, by, ts)
-        self._known: Dict[str, Tuple[bytes, int, str]] = {}     # slot name -> (secret, byte, count key)
+        # slot name -> (secret, byte, count key)
+        self._known: Dict[str, Tuple[bytes, int, str]] = {}
         self._found: Dict[str, Dict[str, Any]] = {}
         self._index: Dict[int, Dict[str, Tuple[bytes, str, str]]] = {}
         self._recent: "OrderedDict[str, float]" = OrderedDict()

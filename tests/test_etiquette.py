@@ -166,7 +166,8 @@ def test_a_yielded_job_is_not_counted_as_capped():
     e = make(tx_airtime_s_per_hour=1)
     e.spend(1.0, WALL)
     e.answered(1, "bob", "X", 50.0)
-    assert e.clear(Job(yield_to=(1, "bob"), asked_at=49.0), 51.0, WALL).reason.startswith("answered")
+    res = e.clear(Job(yield_to=(1, "bob"), asked_at=49.0), 51.0, WALL)
+    assert res.reason.startswith("answered")
     assert e.capped == 0
 
 

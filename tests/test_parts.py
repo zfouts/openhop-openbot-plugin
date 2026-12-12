@@ -1,6 +1,5 @@
 """Long texts go out as numbered, packet-sized parts."""
 
-import pytest
 
 from openhop_openbot.config import deep_merge, defaults, validate as _validate
 from openhop_openbot.engine.parts import LIMITS, budget, settings, split, text_room

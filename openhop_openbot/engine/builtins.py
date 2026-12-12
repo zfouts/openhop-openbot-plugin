@@ -580,7 +580,9 @@ def fn_channels(ctx, arg):
         status, name, n = d.suggest(name, "onair", by=str(ctx.get("sender") or ""),
                                     admin=admin, dry=dry)
         return {
-            "listed": ("%s: would list it, %d heard" if dry else "%s: listed, %d heard") % (name, n),
+            "listed": (
+                "%s: would list it, %d heard" if dry else "%s: listed, %d heard"
+            ) % (name, n),
             "already": "%s: already listed" % name,
             "shown": "%s: %s" % (name, "would show it" if dry else "shown"),
             "pending": "%s: not heard yet, will list it when I do" % name,

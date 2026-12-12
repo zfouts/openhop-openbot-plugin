@@ -41,7 +41,8 @@ class TxJob:
     not_before: float = 0.0                # monotonic
     queued_at: float = field(default_factory=time.monotonic)
     yield_to: Optional[Tuple[int, str]] = None   # (channel idx, requester): stand down if answered
-    asked_at: Optional[float] = None       # monotonic; when the request was heard (default queued_at)
+    # monotonic; when the request was heard (default queued_at)
+    asked_at: Optional[float] = None
     quiet_since: Optional[float] = None    # monotonic; first wait for quiet air
     usage: Optional[Dict[str, Any]] = None  # usage row recorded once the job's fate is known
     group: Optional[int] = None            # parts of one text share a group (engine/parts.py)
