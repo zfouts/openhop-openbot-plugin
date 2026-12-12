@@ -22,14 +22,16 @@ appears as `DISABLED`. Leave it off for now.
 
 The bot is a real mesh node with its own keypair: an openHop companion.
 
-Press **Enable**, open the plugin's page, and on **Status** press **Connect**
-in the **Bot companion** card. It creates a companion named `OpenBot` with a
+Press **Enable**, open the plugin's page, and on **Node & companion** press **Connect**
+in the **Companion** card (**Overview** also has **Connect** while there is no
+companion). It creates a companion named `OpenBot` with a
 new key, on a free port from 5001 up, reachable only from the repeater
 (`127.0.0.1`), and points the bot at it. openHop starts it at once: no
 `config.yaml` edit, no restart. Set **Node name** (step 3) to the name you
 want on air.
 
-The same card has:
+The same card has the last two buttons below; the first is on **Overview**, in
+the top panel:
 
 - **Turn off / Turn on**: off stops everything going out at once, replies
   already queued included, but the bot keeps listening and counting.
@@ -70,7 +72,8 @@ identities:
         tcp_timeout: 0
 ```
 
-Then set the companion host and port on the **Node** tab. The bot follows
+Then set the companion host and port on the **Node & companion** page, under **Connection settings for a companion
+you set up by hand**. The bot follows
 a changed host or port within seconds, without a restart. Keep the
 `identity_key`: it is the private key, and without it the bot comes back as a
 new node.
@@ -145,7 +148,7 @@ Other rules:
   word boundary. `!path` does not match `!pathx`. The longest matching trigger
   wins.
 - A command can have **aliases**: other triggers for it (`!p` for `!path`),
-  set on the Commands tab. They share its cooldown and usage, and `!help`
+  set on the Commands page, under **More options**. They share its cooldown and usage, and `!help`
   lists only the main trigger. A trigger always wins over an alias.
 - The bot ignores its own messages.
 - A reply that renders empty is not sent and does not use a cooldown.
@@ -185,14 +188,14 @@ Private `$` regions are not supported. Only `#name` regions can be matched.
 
 ### The Regions table
 
-The **Scope & Regions** tab lists every region the bot knows about in one
+The **Regions & scope** page lists every region the bot knows about in one
 table: the ones in `regions`, the ones CoreScope lists (with CoreScope on),
 and any the radio has heard. Ticking **Use** adds a region to `regions`.
 **Answer requests from** picks between any region (`scope.regions` empty) and
 only the regions ticked under **Answer** (`scope.regions` lists them, plus `*`
 for messages with no region). Switching to the second ticks every region in
 use and `*`, so those keep being answered. A request in a region the bot can't
-recognise (`?`: one not ticked under **Use**) is no longer answered; the tab
+recognise (`?`: one not ticked under **Use**) is no longer answered; the page
 shows how many arrived like that since the bot started. Answer matches region
 names ignoring case, as the bot's scope check does; **Use** does not, because
 a region's key depends on its case.
@@ -276,7 +279,7 @@ copy of the request's packet and replies on the same channel or DM.
 The request costs two messages of airtime, so `!mpath` has a 30 s cooldown.
 
 New installs have the `!mpath` command. If your saved commands came from an
-older version, open the CoreScope tab and click **Add the !mpath command**,
+older version, open the CoreScope page and click **Add the !mpath command**,
 then save.
 
 ## `!about`
@@ -321,7 +324,7 @@ exact name, and says so when several nodes use it (the details are then the
 newest one's); by DM it finds you by your key.
 
 New installs have `!about`, `!region` and `!me`. If your saved commands came
-from an older version, the Commands tab shows an **Add** button for whichever
+from an older version, the Commands page shows an **Add** button for whichever
 are missing; click it, then save. Built-in commands newer than 1.9.0
 (`!version`, `!channel`) are added to an older config by themselves, once; one
 you delete stays deleted.
@@ -342,7 +345,8 @@ maintenance prunes older ones. The data stays on the node.
 Not recorded: messages that match no command, and the plugin page's test box
 (dry runs).
 
-The **Usage** tab shows it:
+The **Usage** page shows it (Requests, What the bot sent and Channel traffic
+views):
 
 - Presets: 24 h, 7 d, 30 d, 90 d, 1 y. Or pick a From and To date. The same
   date twice is one day. Dates are in the node's timezone (`node.timezone`).
@@ -363,10 +367,12 @@ be running to answer.
 
 ## Advertising
 
-The Status tab has two buttons:
+The **Actions** card on the **Overview** page has two buttons:
 
-- **Advert to neighbours**: a zero-hop advert, heard by nodes in direct range.
-- **Advert to whole mesh**: a flood advert. It asks you to confirm first.
+- **Advertise to neighbours** (button **Send advert**): a zero-hop advert,
+  heard by nodes in direct range.
+- **Advertise to the whole mesh** (button **Send flood advert**): a flood
+  advert. It asks you to confirm first.
 
 Use them after you change `node.name`, so other nodes pick up the new name
 without waiting for the next advert. The bot must be
@@ -375,7 +381,7 @@ connected to the companion.
 ## Airtime limits
 
 The air is shared, so the bot is careful about when and how much it sends. All
-of these are on the **Advanced** tab (Limits).
+of these are on the **Advanced** page (**Sending limits**).
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -393,7 +399,7 @@ of these are on the **Advanced** tab (Limits).
 your own commands; not `!path`, `!ping` and the others that depend on this
 bot) wait a little per hop, and stand down when another node answers the
 requester (`@[name]`) first, so the nearest bot answers. Each command has a
-**Yield to other bots** setting on the Commands tab.
+**Yield to other bots** setting on the Commands page, under **More options**.
 
 **Long replies.** A reply longer than one packet goes out as `@[bob] 1/3 ...`,
 `2/3 ...`, all parts or none. Anyone who missed one can send `2/3` (or `2 of 3`)
@@ -405,10 +411,11 @@ more than half their budget, this bot waits up to twice as long for quiet air.
 Per-sender limits are in [their own section](#per-sender-limits). The full
 rules are in CONTRACT.md (Sending).
 
-The Usage tab's **What the bot sent** shows how much airtime the bot actually
+The Usage page's **What the bot sent** shows how much airtime the bot actually
 uses, so you can tell whether these are set right. Airtime is estimated from
 each message's size and the radio settings the companion reports (shown on
-the Status tab), plus `node.preamble_symbols` (Node tab, default 16),
+the Overview page), plus `node.preamble_symbols` (Node & companion page, under
+**Connection settings for a companion you set up by hand**, default 16),
 which the companion does not report and which only affects the estimate. It
 counts the bot's own transmission: every repeater that forwards a flood sends
 it again.
@@ -419,7 +426,7 @@ that they are dropped.
 
 ## Admins
 
-On the **Moderation** tab, add yourself (pick from the companion's contacts,
+On the **Moderation** page, add yourself (pick from the companion's contacts,
 or type a name and key). Admins skip the cooldowns, the per-sender cap and
 automatic bans; the airtime budget still applies. In a DM an admin is known by
 key. On a channel only the name is sent (MeshCore channel messages carry no
@@ -428,7 +435,7 @@ nothing else. Admins can hide a discovered channel by DM (`!channel del`).
 
 ## Per-sender limits
 
-On the **Moderation** tab. A request has to pass all three:
+On the **Moderation** page. A request has to pass all three:
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -447,7 +454,7 @@ Set `limits.user_max_requests` to `0` to turn it off.
 
 ## Bans
 
-Also on the **Moderation** tab. A ban is a regular expression (Python
+Also on the **Moderation** page. A ban is a regular expression (Python
 syntax) searched anywhere in the sender's name:
 
 | Pattern | Bans |
@@ -471,7 +478,7 @@ Things to know:
   long time on a crafted name.
 - A pattern that does not compile, or that matches an empty name and so
   everyone (a stray `|` as in `spammer|`), is skipped and listed under
-  configuration problems on the Status tab.
+  configuration problems at the top of the **Overview** page.
 
 **Test a name** asks the running bot whether a name is banned and by which
 rule. It uses the saved bans, so save first.
@@ -491,7 +498,7 @@ that never reaches the real owner's DMs. Lift a ban you think was caused
 that way.
 
 The bot sends nothing when it bans someone. The ban shows on the Moderation
-tab, with a **Lift** button, and as a `ban` entry in the activity list. It
+page, with a **Lift** button, and as a `ban` entry in the activity list. It
 ends on its own. Automatic bans are kept in `openbot.db`, so they survive
 restarts.
 
@@ -508,15 +515,15 @@ your regions, CoreScope's channel list, `#tags` people mention, and
 - `!channel add #name`: anyone can suggest one.
 - `!channel del #name`: admins, by DM.
 
-The **Channels** tab lists them all, with Hide/Show and a box to try a name.
+The **Channels** page lists them all, with Hide/Show and a box to try a name.
 The `channels` notification tells you when a new one is found.
 
 ## OpenBots on #openbot
 
 The bot joins `#openbot` in a free channel slot (never one in use; the
-**Also join** list on Scope & Regions). There, OpenBots share a signed status
+**Also join** list on the **Channels** page). There, OpenBots share a signed status
 (version, uptime, airtime, load) at start and every 6 hours, as channel data
-that chat apps don't show. The **Channels** tab lists the others, `!openbots`
+that chat apps don't show. The **Channels** page lists the others, `!openbots`
 on #openbot answers with them, and you get an `update` notification when a
 neighbour runs a newer version. Empty the Also join list to stay out.
 
@@ -533,14 +540,14 @@ counts every channel message the radio hears by how it was scoped:
 | could not tell | The packet could not be matched to the message. |
 | direct | Arrived on a direct route. |
 
-The **Usage** tab shows the totals, a chart, each channel's share of messages
+The **Usage** page shows the totals, a chart, each channel's share of messages
 with no region, and which regions scoped messages used. "Could not tell" is
 left out of the share. Counts are hourly, kept 366 days, and never leave the
 node.
 
 ### Replies to unscoped senders
 
-Off by default. On the **Scope & Regions** tab, add a channel under
+Off by default. On the **Regions & scope** page, add a channel under
 **Replies to unscoped senders** to have the bot reply to people who post
 there with no region:
 
@@ -565,12 +572,12 @@ message it cannot match is never answered. Banned senders, the bot itself,
 requests beyond `scope.max_hops` and protected channels (Public, by default)
 never get a reply.
 
-It needs the channel's key: a slot listed under **Channel slots** (hashtag
+It needs the channel's key: a channel listed under **Channels on the radio** (hashtag
 channels derive theirs; others need the secret), or Public. A channel without
 one is logged once as an error. `per_sender` counts replies to that sender on
 that channel.
 
-The test box on the Commands tab shows the reply when you test with region
+The **Test a message** card on the Commands page shows the reply when you test with region
 `*` on that channel. Each reply sent is a `nudge` entry in the activity list.
 
 ## Announcements
@@ -609,7 +616,7 @@ use.
 ## CoreScope map links (optional)
 
 If you run or use a [CoreScope](https://github.com/Kpa-clawbot/CoreScope)
-instance (a MeshCore analyzer), tick **Use CoreScope** on the CoreScope tab
+instance (a MeshCore analyzer), tick **Use CoreScope** on the CoreScope page
 (`corescope.enabled`), enter its address and pick a link shortener. This also turns on [`!mpath`](#mpath). `!path`
 then links to the route on CoreScope's map:
 
@@ -633,10 +640,10 @@ The link is shortened before it goes on the air:
 | `custom` | Your own shortener running the same software as v.gd and is.gd. Set its address and, if it needs one, its key. |
 | `none` | No shortener: the full link, used only when it fits beside the hashes (short paths). |
 
-With CoreScope on, the Scope & Regions tab also lists the regions it knows
+With CoreScope on, the Regions & scope page also lists the regions it knows
 (see [The Regions table](#the-regions-table)). That list has its own switch,
-**List CoreScope's regions on the Scope & Regions tab** (`corescope.regions`,
-on by default), in the Region list card; turn it off to keep map links and
+**List CoreScope's regions** (`corescope.regions`,
+on by default), in the **Region list** card on the CoreScope page; turn it off to keep map links and
 `!mpath` without the bot fetching CoreScope's region list or listening for
 its regions.
 
@@ -662,7 +669,7 @@ one) are accepted, as `<shortener_url>/<code>` or `<shortener_url>/<prefix>/<cod
 |---|---|---|
 | `corescope.enabled` | `false` | The tick. |
 | `corescope.base_url` | empty | The address you open CoreScope at, without `/api`, for example `https://analyzer.example.net` or `http://10.0.0.5:3000`. http and https both work. |
-| `corescope.regions` | `true` | List CoreScope's regions on the Scope & Regions tab, and listen for the 64 busiest. Only applies while CoreScope is on. |
+| `corescope.regions` | `true` | List CoreScope's regions on the Regions & scope page, and listen for the 64 busiest. Only applies while CoreScope is on. |
 | `corescope.shortener` | `v.gd` | One of the services above. |
 | `corescope.shortener_url` | empty | For `custom`: the shortener's https address, for example `https://short.example.org`. |
 | `corescope.shortener_key` | empty | For `custom`: sent as the `key` parameter. Leave empty if your shortener needs none. |
@@ -683,7 +690,7 @@ CoreScope is unreachable or slow (5 s), it answers from the local roster.
 ## Operator notifications
 
 The bot can tell you when something needs you, so you don't have to log in
-to find out. On the **Notifications** tab, add where to send them and turn
+to find out. On the **Notifications** page, add where to send them and turn
 on what you want. Everything is off until you do.
 
 - **Send to**: a channel slot, optionally in a region, or an admin by DM.
@@ -691,7 +698,7 @@ on what you want. Everything is off until you do.
   with a secret) for operator-only notices. Admins are picked from the
   companion's contacts and kept by public key, because anyone can copy a
   name. An admin who has never advertised to the companion can't be reached;
-  the tab marks them **not a contact**.
+  the page marks them **not a contact**.
 - **What to send**:
   - *A new version is out*: while this is on, the bot checks GitHub every 6
     hours, with the same rule as the update button (newest stable release
@@ -706,16 +713,16 @@ on what you want. Everything is off until you do.
     within 10 minutes. Each kind at most every 6 hours.
 - **At most, per hour** caps messages on the air across every kind (default
   6). One notification to three targets is three messages, so this must be at
-  least the number of targets. Each counts in the Usage tab's airtime as
+  least the number of targets. Each counts in the Usage page's airtime as
   "notifications".
 
 **Send a test notification** sends one to every target now.
 
 ## Updating
 
-The Status tab's **Updates** card shows the version running and the latest
-release on GitHub. When the release is newer, a notice appears above every
-tab with an **Update now** button (the card has the same button and the
+The **Updates** card on the **Node & companion** page shows the version running
+and the latest release on GitHub. When the release is newer, a notice appears
+above every page with an **Update now** button (the card has the same button and the
 release notes).
 
 The check and the update are openHop's plugin updater, not code in the bot.
@@ -782,7 +789,7 @@ openHop keeps the field through later installs and updates, uploaded or not.
 
 The bot keeps a copy of the configuration every time it changes, and before
 an automatic update: the last 50, and one a day for 30 days, in
-`data/config_backups/`. On the **Advanced** tab, **Show backups** lists them;
+`data/config_backups/`. On the **Advanced** page, **Show backups** lists them;
 **Restore** loads one into the form (your companion address stays as it is),
 and Save applies it. **Download** saves a copy. They hold the same secrets as
 the configuration.
@@ -796,16 +803,16 @@ the configuration.
 | Check fails with `plugin not in catalogue: openhop.openbot` | openHop marked the plugin as a catalogue install during a one-click update. Set `"source": "local"` in its `state.json` (the one-time step in [Updating](#updating)), then click **Check again**. |
 | Updates card says **Check failed** | The repeater could not reach GitHub, or hit GitHub's limit of 60 unauthenticated API calls an hour (shared with openHop's own plugin checks). Wait and click **Check again**. |
 | Update failed | The notice shows openHop's error. A failed download changes nothing. A failed install happens after openHop has stopped the bot, so check the plugin's state on the Plugins page and start it if needed; its log has the details. |
-| State `FAILED` or log shows `Companion connection lost ... retry` | Companion not listening. Check the Bot companion card on Status (step 2), the port, and that nothing else (another plugin, a phone app) holds the companion. |
+| State `FAILED` or log shows `Companion connection lost ... retry` | Companion not listening. Check the Companion card on Node & companion (step 2), the port, and that nothing else (another plugin, a phone app) holds the companion. |
 | Bot never answers | Look at the activity list in the plugin page. A `skip` entry names the reason: `channel ... not in scope`, `region ... not in scope`, `protected channel`, `banned (...)`, `requester cooldown`, `command cooldown`, `requester rate limit`. |
-| Someone is ignored and you don't know why | Moderation tab: **Test a name**. A rule or an automatic ban is named; lift an automatic ban there. |
+| Someone is ignored and you don't know why | Moderation page: **Test a name**. A rule or an automatic ban is named; lift an automatic ban there. |
 | No unscoped replies | The channel needs an enabled entry under **Replies to unscoped senders**, the bot needs the channel's key (an error entry says so), and the sender must have sent a plain flood the bot could verify. Check the caps: one per sender per 24 h by default. |
 | Usage shows a lot of "could not tell" | The radio delivered messages it could not match to a heard packet, such as ones queued while the bot was disconnected. |
 | Silent when you list regions | The request was `?` or unscoped. Add the region to the top-level `regions`, and add `*` to allow unscoped. |
 | Silent on Public | By design. |
 | `!path` has no link | CoreScope is off, the frame could not be matched to the message (no packet hash), or the shortener failed and the full link did not fit. Check the log for `link shortening failed`. |
 | The map link shows no route | CoreScope's observers did not hear that packet. The link only draws packets CoreScope has. |
-| `!mpath` never answers | CoreScope is off, or no enabled command uses `{mpath}` (CoreScope tab: **Add the !mpath command**). |
+| `!mpath` never answers | CoreScope is off, or no enabled command uses `{mpath}` (CoreScope page: **Add the !mpath command**). |
 | `!mpath` says `no CoreScope observer reported hearing that` | None of CoreScope's observers heard the packet, or it had not reached CoreScope by the time the bot asked. Raise `corescope.mpath_wait_s`. |
 | `!mpath` says `can't trace that copy: no packet hash` | The raw frame could not be matched to the message. Retry. |
 | `{pathnames}` shows only hashes or no distance | The roster is young: wait for adverts or turn on CoreScope. Distances need `node.latitude`/`longitude` and relays that advertise positions. |
@@ -813,8 +820,8 @@ the configuration.
 | `!wx` replies with usage | It needs a place: `!wx 76131`, `!wx Karlsruhe`, `!wx 32.9,-97.3`. |
 | `!wx <place>` says `couldn't find` | Nominatim had no match. Try `City, Country` (`Paris, FR`) or a postal code with a country (`76131 DE`). |
 | `!wx 76131` gives the wrong country | Set `weather.default_country`, or ask with the country: `!wx 76131 DE`. |
-| Usage tab says the bot didn't answer | The bot is not running, or the mailbox timed out. Check the plugin state and the log, then try again. |
-| Name didn't change on other nodes | Other nodes learn the new name from an advert. Send one from the Status tab ([Advertising](#advertising)). |
+| Usage page says the bot didn't answer | The bot is not running, or the mailbox timed out. Check the plugin state and the log, then try again. |
+| Name didn't change on other nodes | Other nodes learn the new name from an advert. Send one from the Overview page ([Advertising](#advertising)). |
 | `device clock sync -> REFUSED` | The radio rejected the time set. The bot continues; check repeater firmware. |
 | Channel slot `REFUSED` | Bad name or secret for that slot. Hex secrets only. |
 | Edits not applied | Config is re-read within 2 s. A syntax error in hand-edited `config.json` keeps the old config; check the log. |
@@ -827,9 +834,9 @@ Logs: the Plugins page, or `.../openhop.openbot/logs/plugin.log`. Set
 
 - **Restart**, **Logs** on the Plugins page. Five unexpected exits in a minute
   put it in `FAILED`.
-- **Upgrade**: the update button on the Status tab ([Updating](#updating)),
+- **Upgrade**: the **Update now** button on the **Node & companion** page ([Updating](#updating)),
   or upload the new wheel. `data/` survives either way.
-- **Uninstall**: press **Remove** on the Status tab's Bot companion card
+- **Uninstall**: press **Remove** on the **Companion** card of the **Node & companion** page
   first if you want the bot's companion gone too, then uninstall on the
   Plugins page; the manager asks whether to delete `data/` (and the roster
   and config backups with it).

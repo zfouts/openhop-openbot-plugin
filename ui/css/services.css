@@ -1,0 +1,11 @@
+/* CoreScope, Weather, Advanced, About */
+.setting.off-note { opacity: .7; }
+.backup-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2) var(--s3); align-items: center; padding: var(--s3); border: 1px solid var(--border); border-radius: var(--r); }
+.backup-item .acts { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.backup-item small { color: var(--muted); display: block; }
+@media (max-width: 560px) { .backup-item { grid-template-columns: minmax(0, 1fr); } }
+.raw textarea { width: 100%; }
+
+/* sub-heads between groups of setting rows (Advanced: Pacing, Airtime, ...) */
+.card > div + h3 { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--border); }
+.card > h3 + div { margin-top: var(--s2); }

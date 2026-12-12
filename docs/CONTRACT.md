@@ -45,7 +45,7 @@ turns the bot off: everything queued or waiting to go out is cancelled
 nothing (replies, unscoped replies, announcements, notifications, the `send`
 action), while it keeps listening, counting and discovering channels.
 
-`setup` belongs to the page's Bot companion card (Connect, Rotate key,
+`setup` belongs to the page's Companion card on Node & companion (Connect, Rotate key,
 Remove, which call openHop's identity API with the operator's sign-in); the
 bot ignores it: `{"retired": [{"port": 5003, "at": 1731170000}],
 "remove_failed": null | {"name", "port", "error", "at"}}`. `retired` are
@@ -480,7 +480,7 @@ falls back to the local roster alone.
 
 `corescope.regions` (default `true`; a non-boolean is reported in
 `config_problems` and `true` is used) controls only the region list for the
-Scope & Regions tab: the 6-hourly fetch, the `corescope_regions` action and
+Regions & scope page: the 6-hourly fetch, the `corescope_regions` action and
 listening for CoreScope's regions on air. Map links, `{pathnames}` and
 `{mpath}` follow `corescope.enabled` alone.
 
@@ -679,7 +679,7 @@ waited for quiet air since start. `activity` holds the newest 100 entries, newes
 
 ## Updates (openHop's API, not the bot)
 
-The Status tab's update check and update button call openHop's plugin
+The Updates card's check and **Update now** button (Node & companion page, and the notice above every page) call openHop's plugin
 updater directly; the bot is not involved and `runtime.json` only matters
 for spotting the new version after a restart.
 

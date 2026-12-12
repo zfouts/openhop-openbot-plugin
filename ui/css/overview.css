@@ -1,0 +1,72 @@
+/* Overview, Node & companion */
+
+/* the bot's state, and the one control */
+.hero { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4) var(--s5); padding: var(--s5); }
+.hero-main { flex: 1 1 320px; min-width: 0; }
+.hero-main > * + * { margin-top: var(--s1); }
+.hero-side { flex: 0 1 280px; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s2); text-align: right; }
+.hero-side p { margin: 0; }
+.hero-side button { min-width: 140px; }
+.hero-state { display: flex; align-items: center; gap: var(--s3); font-size: 22px; line-height: 1.2; letter-spacing: -.01em; margin: 0; }
+.hero-kicker { display: flex; align-items: center; gap: var(--s2); color: var(--muted); font-size: 13px; font-weight: 600; margin: 0; }
+.hero-kicker .hero-dot { width: 8px; height: 8px; box-shadow: none; }
+.hero-text { max-width: 65ch; }
+.hero-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
+.hero-dot.ok { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-bg); }
+.hero-dot.warn { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-bg); }
+.hero-dot.bad { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-bg); }
+.hero-meta { color: var(--muted); margin: 0; overflow-wrap: anywhere; }
+.hero-meta b { color: var(--text); font-weight: 600; }
+.hero-state + .hero-meta { margin-top: var(--s2); }
+@media (max-width: 640px) {
+  .hero { padding: var(--s4); }
+  .hero-side { flex-basis: 100%; align-items: stretch; text-align: left; }
+}
+
+/* settings the bot could not use */
+.card.ov-problems { background: var(--warn-bg); border-color: var(--warn); }
+.ov-problems .lead { color: var(--text); }
+.ov-problem-list { margin: 0; padding-left: var(--s5); overflow-wrap: anywhere; }
+.ov-problem-list li + li { margin-top: var(--s1); }
+
+.ov-air { margin: 0; } .ov-air b { font-size: 17px; }
+.ov-mini .stat { padding: var(--s2) var(--s3); }
+.ov-mini .stat b { font-size: 17px; }
+.ov-pair { margin-bottom: var(--s4); }
+.ov-pair > div > .card { height: 100%; margin-bottom: 0; }
+.ov-sum { margin: 0; overflow-wrap: anywhere; }
+
+/* latest activity: one line each, full text on hover */
+.ov-events { list-style: none; margin: 0; padding: 0; }
+.ov-ev { display: flex; align-items: baseline; gap: var(--s2); padding: var(--s2) 0; border-bottom: 1px solid var(--border); white-space: nowrap; min-width: 0; }
+.ov-ev:first-child { padding-top: 0; }
+.ov-ev:last-child { border-bottom: 0; padding-bottom: 0; }
+.ov-time { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ov-kind { flex: none; width: 72px; font-size: 13px; font-weight: 600; }
+.ov-line { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ov-who { color: var(--muted); }
+
+.ov-regions .bar { grid-template-columns: minmax(0, 140px) 1fr 48px; }
+.ov-region { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-chans { gap: var(--s1); }
+@media (max-width: 640px) { .ov-regions .bar { grid-template-columns: minmax(0, 110px) 1fr 40px; } }
+
+/* companion: who the bot is, and Remove set apart at the bottom */
+.comp-id > .row { margin-bottom: var(--s2); }
+.comp-name { font-size: 17px; overflow-wrap: anywhere; }
+.card .comp-danger { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--border); }
+.comp-failed { padding: var(--s2) var(--s3); background: var(--bad-bg); border-radius: var(--r); overflow-wrap: anywhere; }
+.upd-auto { padding-top: var(--s4); border-top: 1px solid var(--border); }
+.node-manual { padding-top: var(--s3); padding-bottom: var(--s3); }
+.node-manual details.explain > summary { font-size: 15px; font-weight: 500; }
+.ov-traffic { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.ov-mini { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 640px) {
+  .ov-traffic { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ov-ev { flex-wrap: wrap; row-gap: 0; }
+  .ov-line { flex-basis: 100%; }
+}
+@media (max-width: 640px) {
+  .ov-mini { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
+  .ov-mini .stat { display: flex; align-items: baseline; gap: var(--s2); }
+}
