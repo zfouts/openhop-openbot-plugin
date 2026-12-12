@@ -139,11 +139,19 @@ def test_custom_shortener_under_a_path_and_with_a_port():
     assert get.calls[-1][0].startswith("https://ex.org:8443/s/create.php?format=simple&url=")
 
 
+def test_custom_shortener_accepts_a_code_under_one_more_segment():
+    # some shorteners answer <base>/s/<code>
+    get = FakeGet(body="https://short.example.org/s/x7Unqi")
+    assert Shortener("custom", base_url="https://short.example.org", get=get).shorten(LONG) \
+        == "https://short.example.org/s/x7Unqi"
+
+
 @pytest.mark.parametrize("body", [
     "https://v.gd/abc",                       # another service
     "https://short.example.org.evil.net/abc",  # look-alike host
     "http://short.example.org/abc",           # not https
-    "https://short.example.org/a/b",          # deeper path
+    "https://short.example.org/a/b/c",        # deeper than two segments
+    "https://short.example.org/s/",           # empty code
     "Error: Not authorized.",
 ])
 def test_custom_shortener_rejects_anything_but_its_own_links(body):
@@ -310,3 +318,10 @@ def test_no_shortener_selected_uses_the_long_link_when_it_fits(caplog):
     c, _ = ctx(shortener=None)
     assert fn_path(c, None) == "@[bob] [2h] 90e2,fe27 " + LONG
     assert "failed" not in caplog.text
+
+
+def test_path_uses_only_a_link_that_fits_one_part():
+    c, _ = ctx(shortener=FakeShortener(fail=True), max_bytes=220, part_bytes=55)
+    assert "http" not in fn_path(c, None)                      # the long link would be cut
+    c, _ = ctx(max_bytes=220, part_bytes=55)
+    assert fn_path(c, None).endswith(" https://v.gd/AbC123")

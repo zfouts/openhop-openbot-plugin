@@ -123,5 +123,24 @@ def latest_release(repo: str, *, user_agent: str = "openhop-openbot",
         if key is not None and (best_key is None or key > best_key):
             url = r.get("html_url")
             best, best_key = {"version": tag[1:] if tag[:1] in "vV" else tag, "tag": tag,
-                              "url": url if isinstance(url, str) else ""}, key
+                              "url": url if isinstance(url, str) else "",
+                              **_wheel_assets(assets)}, key
     return best
+
+
+def _wheel_assets(assets: list) -> Dict[str, Any]:
+    """The plugin wheel (name, download URL, GitHub's SHA-256 digest of it) and
+    the URL of its published ``.sha256`` file, for a verified automatic update."""
+    whl = next((a for a in assets if isinstance(a, dict)
+                and str(a.get("name") or "").startswith("openhop_openbot_plugin-")
+                and str(a.get("name") or "").endswith(".whl")), None)
+    if whl is None:
+        return {"wheel": None, "sums_url": None}
+    name = str(whl["name"])
+    digest = str(whl.get("digest") or "")
+    sha = digest[7:].lower() if digest.lower().startswith("sha256:") else None
+    sums = next((a for a in assets if isinstance(a, dict)
+                 and a.get("name") in (name + ".sha256", "SHA256SUMS", "SHA256SUMS.txt")), None)
+    return {"wheel": {"name": name, "url": str(whl.get("browser_download_url") or ""),
+                      "sha256": sha},
+            "sums_url": str(sums.get("browser_download_url") or "") if sums else None}

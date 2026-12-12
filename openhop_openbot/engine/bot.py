@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from ..mesh.frames import REGION_DIRECT, REGION_UNKNOWN, REGION_UNSCOPED, canonical_region
 from . import moderation as mod
+from . import parts
 from .builtins import BUILTINS
 from .templates import render
 
@@ -25,6 +26,23 @@ FollowUp = Tuple[float, Callable[[], str]]
 def chan_norm(name: Any) -> str:
     """'#Bot', 'bot ' and 'BOT' are the same channel."""
     return str(name or "").strip().lstrip("#").strip().lower()
+
+
+def channel_matches(listed: Any, channel: Any) -> bool:
+    """Does a channel named in config (scope, a command) cover ``channel``?
+
+    A name with '#' is that hashtag channel only: '#openbot' must not cover a
+    private channel called 'openbot', which has its own key. A name without
+    '#' covers either, so 'bot' still means '#bot' as it always has. Case
+    never matters."""
+    a, b = str(listed or "").strip().lower(), str(channel or "").strip().lower()
+    if a.startswith("#"):
+        return a == b
+    return chan_norm(a) == chan_norm(b)
+
+
+def _in_channels(channel: Any, listed: Any) -> bool:
+    return any(channel_matches(c, channel) for c in _list(listed))
 
 
 @dataclass
@@ -78,6 +96,8 @@ class Engine:
         self.geocoder = geocoder
         self.corescope = corescope
         self.shortener = shortener
+        self.discovery = None           # mesh/discovery.py, set by the hub
+        self.peers = None               # engine/peers.py, set by the hub
         # live node facts the hub keeps current: name, self_pos, started_at
         self.node = node if node is not None else {}
         self._bans_src: Any = None
@@ -193,7 +213,7 @@ class Engine:
         if not req.sender or (me and req.sender.strip().lower() == me):
             return None, ""
         scope = self.scope
-        if chan_norm(req.channel) in {chan_norm(c) for c in _list(scope.get("protected_channels"))}:
+        if _in_channels(req.channel, scope.get("protected_channels")):
             return None, ""
         max_hops = scope.get("max_hops")
         if max_hops is not None and req.hops_n is not None and req.hops_n > int(max_hops):
@@ -241,11 +261,10 @@ class Engine:
             if not allow:
                 return False, "DMs not allowed"
         else:
-            ch = chan_norm(req.channel)
-            if ch in {chan_norm(c) for c in _list(scope.get("protected_channels"))}:
+            if _in_channels(req.channel, scope.get("protected_channels")):
                 return False, "protected channel %s" % req.channel
             chans = _list(cmd.get("channels")) or _list(scope.get("channels"))
-            if chans and ch not in {chan_norm(c) for c in chans}:
+            if chans and not _in_channels(req.channel, chans):
                 return False, "channel %s not in scope" % req.channel
 
         regions = _list(cmd.get("regions")) or _list(scope.get("regions"))
@@ -269,6 +288,8 @@ class Engine:
             "geocoder": self.geocoder,
             "corescope": self.corescope,
             "shortener": self.shortener,
+            "discovery": self.discovery,
+            "peers": self.peers,
             "self_pubkey": self.node.get("pubkey"),
             "cfg": self.cfg,
             "commands": self.commands(),
@@ -293,6 +314,19 @@ class Engine:
 
     # ------------------------------------------------------------ handle ----
 
+    def is_admin(self, req: Request) -> bool:
+        """``req`` is from someone in ``admins``: by key in a DM; by name on a
+        channel (all a channel message carries, and anyone can copy it, so
+        admins only skip limits there, never gain powers)."""
+        admins = self.cfg.get("admins") or []
+        if req.is_dm:
+            prefix = bytes(req.sender_prefix or b"").hex()
+            return len(prefix) >= 12 and any(
+                str(a.get("pubkey") or "").lower().startswith(prefix) for a in admins)
+        who = mod.sender_key(req.sender)
+        return bool(who) and any(a.get("name") and mod.sender_key(a["name"]) == who
+                                 for a in admins)
+
     def cooldown_scope(self, req: Request) -> str:
         """Command cooldowns follow the sender across channels and regions."""
         return self.identity(req)
@@ -316,7 +350,7 @@ class Engine:
 
         held: List[Tuple[str, str]] = []
         hit: Optional[int] = None
-        if not dry_run:
+        if not dry_run and not self.is_admin(req):      # admins skip cooldowns and the cap
             key = self.identity(req)
             limits = self.cfg.get("limits") or {}
             floor = float(limits.get("user_cooldown_s") or 0)
@@ -340,8 +374,10 @@ class Engine:
                     return self._capped(cid, req, key, "requester rate limit (%d per %gs)"
                                         % (max_n, window), now)
 
-        ctx = self.context(req, args=req.text[len(trig):].strip())
-        reply = render(str(cmd.get("reply") or ""), ctx, BUILTINS)
+        limit = self.text_budget(req)
+        ctx = self.context(req, args=req.text[len(trig):].strip(), max_bytes=limit,
+                           part_bytes=self.part_bytes(req), dry_run=dry_run)
+        reply = render(str(cmd.get("reply") or ""), ctx, BUILTINS, limit=limit)
         if not reply:
             # declined: give the cooldowns back so the next try can answer
             for h in held:
@@ -351,6 +387,24 @@ class Engine:
             return Result(matched=cid, reason="reply rendered empty")
         return Result(matched=cid, reply=reply, extra=list(ctx["extra"]),
                       later=list(ctx["later"]))
+
+    def _room(self, req: Request) -> Tuple[int, int]:
+        """(text bytes per packet, most parts) for a reply to ``req`` (see
+        engine/parts.py). A reply counts as scoped unless it is forced
+        unscoped: the companion may add its default scope."""
+        packet, max_parts, _ = parts.settings(self.cfg.get("limits") or {})
+        name = str(self.node.get("name") or (self.cfg.get("node") or {}).get("name") or "")
+        scoped = not req.is_dm and self.reply_scope(req.region) != b""
+        return parts.text_room(packet, node_name=name, dm=req.is_dm, scoped=scoped), max_parts
+
+    def text_budget(self, req: Request) -> int:
+        """Text bytes a reply to ``req`` may use across all its parts."""
+        return parts.budget(*self._room(req))
+
+    def part_bytes(self, req: Request) -> int:
+        """Text bytes in one part: what must not be split, like a link, fits this."""
+        room, max_parts = self._room(req)
+        return room if max_parts <= 1 else room - parts.LABEL_BYTES
 
     def reply_scope(self, region: str) -> Optional[bytes]:
         """Flood scope for a reply to a request that arrived under ``region``.

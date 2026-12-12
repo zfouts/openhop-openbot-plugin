@@ -10,28 +10,44 @@ const API_SETTINGS = '/api/plugins/settings';
 const API_RUNTIME = '/api/plugins/runtime';
 const API_UPDATES = '/api/plugins/updates';
 const API_UPDATE = '/api/plugins/update';
+// openHop's own API, called with your sign-in (the bot has no token)
+const API_IDENTITIES = '/api/identities';
+const API_CREATE_ID = '/api/create_identity';
+const API_DELETE_ID = '/api/delete_identity';
+const API_STATS = '/api/stats';
+// Command ids whose answer depends on this bot, so they don't yield by default (mesh/etiquette.py OWN_VIEW).
+const OWN_VIEW = new Set(['path', 'ping', 'mpath', 'me', 'region', 'about', 'stats']);
 const REPO = 'zfouts/openhop-openbot-plugin';
+const REPO_URL = 'https://github.com/' + REPO;
 const RECHECK_S = 6 * 3600;
 
 const DEFAULTS = {
   schema_version: 1, log_level: 'INFO',
   companion: { host: '127.0.0.1', port: 5001 },
   node: { name: '', latitude: null, longitude: null, timezone: 'America/Chicago', units: 'imperial', path_hash_bytes: 2, preamble_symbols: 16 },
-  channels: [], regions: [],
+  channels: [], join: ['#openbot'], regions: [],
   scope: { channels: [], regions: [], allow_dm: true, protected_channels: ['Public'], max_hops: null },
-  limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true },
-  bans: [], auto_ban: { enabled: false, strikes: 5, window_s: 600, ban_h: 24 }, nudges: [],
+  limits: { tx_gap_s: 2.5, tx_max_per_min: 8, user_cooldown_s: 5, user_max_requests: 8, user_window_s: 600, reply_in_request_region: true, quiet_s: 2, quiet_max_s: 15, yield_hop_s: 2, yield_jitter_s: 2, tx_airtime_s_per_hour: 36, max_packet_bytes: 99, max_parts: 4, part_gap_s: 10 },
+  bans: [], admins: [], auto_ban: { enabled: false, strikes: 5, window_s: 600, ban_h: 24 }, nudges: [],
   commands: [], announcements: [],
   weather: { units: 'auto', default_country: 'us', contact: '' },
   corescope: { enabled: false, base_url: '', regions: true, shortener: 'v.gd', shortener_url: '', shortener_key: '', mpath_wait_s: 30 },
-  notify: { targets: [], events: { update: false, ignored: false, started: false, problems: false }, max_per_hour: 6 },
+  discovery: { enabled: true, admins: [], names: [], corescope: true },
+  updates: { auto: false },
+  notify: { targets: [], events: { update: false, ignored: false, started: false, problems: false, channels: false }, max_per_hour: 6 },
 };
 
-const TABS = [
-  ['status', 'Status'], ['commands', 'Commands'], ['scope', 'Scope & Regions'], ['moderation', 'Moderation'], ['announce', 'Announcements'], ['notify', 'Notifications'],
-  ['weather', 'Weather'], ['send', 'Send'], ['activity', 'Activity'], ['usage', 'Usage'], ['nodes', 'Nodes'],
-  ['corescope', 'CoreScope'], ['advanced', 'Advanced'],
+const validChan = (v) => /^#[A-Za-z0-9_-]{1,31}$/.test(String(v || '').trim());
+
+// Sections, grouped by what you come to do.
+const NAV = [
+  ['Monitor', [['status', 'Status'], ['activity', 'Activity'], ['usage', 'Usage'], ['nodes', 'Nodes']]],
+  ['Replies', [['commands', 'Commands'], ['announce', 'Announcements'], ['weather', 'Weather'], ['send', 'Send']]],
+  ['Mesh', [['scope', 'Scope & Regions'], ['channels', 'Channels'], ['corescope', 'CoreScope']]],
+  ['Safety', [['moderation', 'Moderation'], ['notify', 'Notifications']]],
+  ['System', [['node', 'Node'], ['advanced', 'Advanced'], ['about', 'About']]],
 ];
+const TABS = NAV.flatMap(([, items]) => items);
 
 let cfg = null;          // working copy
 let savedStr = '';       // JSON of last loaded/saved config
@@ -175,11 +191,28 @@ function showAuth(on, err) {
   box.replaceChildren(form);
 }
 
+/* Built-in commands a config saved before commands_offered existed has been
+ * offered (the 1.9.0 set). Newer ones are added once; one you delete stays
+ * deleted. The bot applies the same rule (config.offer_new_commands). */
+const BASELINE_COMMANDS = ['path', 'ping', 'mpath', 'seen', 'whois', 'stats', 'wx', 'help', 'about', 'region', 'me'];
+let newCommands = [];    // triggers added by offerNewCommands on the last load
+function offerNewCommands(out, saved, dflt) {
+  const shipped = ((dflt && dflt.commands) || []).filter((c) => isObj(c) && c.id);
+  if (!saved || !Array.isArray(saved.commands) || !shipped.length) return [];
+  const offered = Array.isArray(out.commands_offered) ? out.commands_offered : BASELINE_COMMANDS;
+  const have = new Set(out.commands.map((c) => String(c.id)));
+  const added = shipped.filter((c) => !offered.includes(c.id) && !have.has(c.id));
+  added.forEach((c) => out.commands.push(clone(c)));
+  out.commands_offered = [...new Set([...offered, ...shipped.map((c) => c.id)])].sort();
+  return added.map((c) => c.trigger || c.id);
+}
 async function fetchConfig() {
   const r = await api('GET', API_SETTINGS + '?id=' + encodeURIComponent(PLUGIN_ID));
-  const c = r.config || r.saved || r.defaults || {};
+  const saved = r.config || r.saved || null;
+  const c = saved || r.defaults || {};
   const out = deepMerge(DEFAULTS, c);
   delete out._cmd; delete out._runtime;
+  newCommands = offerNewCommands(out, saved, r.defaults);
   return out;
 }
 async function fetchRuntime() {
@@ -257,6 +290,20 @@ function validate() {
   num(c.node.path_hash_bytes, 'path_hash_bytes', 1, 3);
   opt(c.node.preamble_symbols, 'Preamble', 4, 64, true);
   num(c.limits.tx_gap_s, 'tx_gap_s', 0); num(c.limits.tx_max_per_min, 'tx_max_per_min', 0); num(c.limits.user_cooldown_s, 'user_cooldown_s', 0);
+  opt(c.limits.quiet_s, 'Quiet air', 0, 30); opt(c.limits.quiet_max_s, 'Longest wait for quiet air', 0, 60);
+  opt(c.limits.yield_hop_s, 'Wait per hop', 0, 30); opt(c.limits.yield_jitter_s, 'Random extra wait', 0, 30);
+  opt(c.limits.tx_airtime_s_per_hour, 'Airtime per hour', 1, 3600);
+  opt(c.limits.max_packet_bytes, 'Largest packet', 64, 255, true); opt(c.limits.max_parts, 'Most parts per message', 1, 8, true);
+  opt(c.limits.part_gap_s, 'Gap between parts', 0, 60);
+  (c.join || []).forEach((n) => { if (!validChan(n)) e.push('Also join: ' + n + ' is not a hashtag channel (#name)'); });
+  if (c.discovery) {
+    (c.discovery.names || []).forEach((n) => { if (!validChan(n)) e.push('Channels: ' + n + ' is not a channel name (# then up to 31 letters, digits, _ or -)'); });
+    (c.discovery.admins || []).forEach((a) => { if (!/^[0-9a-fA-F]{12,64}$/.test(a)) e.push('Channels: admin ' + a + ' is not a public key (12 to 64 hex digits)'); });
+  }
+  (c.admins || []).forEach((a, i) => {
+    if (!String(a.name || '').trim() && !String(a.pubkey || '').trim()) e.push('Admin ' + (i + 1) + ': needs a name or a public key');
+    else if (a.pubkey && !/^[0-9a-fA-F]{12,64}$/.test(a.pubkey)) e.push('Admin ' + (i + 1) + ': public key must be 12 to 64 hex digits');
+  });
   opt(c.limits.user_max_requests, 'Most answered commands per sender', 0, 1000, true); opt(c.limits.user_window_s, 'Per-sender window', 10, 86400);
   c.bans.forEach((b, i) => { if (!String(b.pattern || '')) e.push('Ban ' + (i + 1) + ': pattern is required (an empty one would match everyone)'); });
   opt(c.auto_ban.strikes, 'Refusals before an automatic ban', 1, 1000, true); opt(c.auto_ban.window_s, 'Automatic ban window', 10, 86400); opt(c.auto_ban.ban_h, 'Automatic ban length', 0.1, 8760);
@@ -419,6 +466,13 @@ function chips(arr, o = {}) {
   return wrap;
 }
 
+/* A position as a link to it on OpenStreetMap, or '' when there is none. */
+function mapLink(lat, lon, label) {
+  if (lat == null || lon == null || (Math.abs(lat) < 1e-6 && Math.abs(lon) < 1e-6)) return '';
+  const la = Number(lat).toFixed(5), lo = Number(lon).toFixed(5);
+  return h('a', { href: 'https://www.openstreetmap.org/?mlat=' + la + '&mlon=' + lo + '#map=14/' + la + '/' + lo,
+    target: '_blank', rel: 'noopener', title: 'Open on OpenStreetMap', text: label || (Number(lat).toFixed(4) + ', ' + Number(lon).toFixed(4)) });
+}
 const channelNames = () => [...(cfg.channels || []).map((c) => c.name).filter(Boolean)];
 const chanNorm = (n) => String(n || '').trim().replace(/^#/, '').trim().toLowerCase();
 const regionNames = () => [...(cfg.regions || [])];
@@ -434,8 +488,23 @@ async function waitResult(id, ms) {
   }
   return null;
 }
+/* A read-only action (a search): sent with the last saved config, so unsaved
+ * edits are neither saved nor lost, and no confirmation is needed. */
+async function runQuery(action, args, o = {}) {
+  try {
+    const payload = await fetchConfig();
+    const id = 'q-' + Math.floor(Date.now() / 1000) + '-' + Math.random().toString(36).slice(2, 6);
+    payload._cmd = { id, action, args: args || {} };
+    await postConfig(payload);
+    return { id, result: await waitResult(id, o.timeout || 10000) };
+  } catch (e) {
+    if (!e.auth) toast('Action failed: ' + e.message, true);
+    return null;
+  }
+}
 /* Returns {id, result|null} or null when aborted/failed. */
 async function runAction(action, args, o = {}) {
+  if (o.readOnly) return runQuery(action, args, o);
   try {
     if (isDirty()) {
       const errs = validate();
@@ -585,7 +654,9 @@ function updNotice() {
 function updCard(box) {
   const i = upd.info || {};
   const running = runningVersion();
-  const sig = JSON.stringify([upd, run && run.phase, running]);
+  const auto = cfg && cfg.updates && cfg.updates.auto === true;
+  const ast = (rt && rt.update && rt.update.auto_state) || null;
+  const sig = JSON.stringify([upd, run && run.phase, running, auto, ast]);
   paint(box, sig, () => {
     const pill = (t, c) => h('span', { class: 'pill ' + (c || ''), text: t });
     const latest = i.latestVersion ? (i.releaseTag || 'v' + i.latestVersion) : null;
@@ -615,12 +686,17 @@ function updCard(box) {
       state = pill('Up to date', 'ok');
       if (running && cmpVer(running, i.latestVersion) > 0) hint = 'Running ' + running + ', newer than the latest release ' + latest + '.';
     } else if (upd.state === 'ok') { state = pill('No releases'); hint = 'The repository has no published release yet.'; }
-    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
+    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), v instanceof Node ? h('dd', {}, v) : h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
     box.replaceChildren(h('div', { class: 'card' }, h('h3', { text: 'Updates' }),
       h('p', {}, state),
       kv([['Running', running ? 'v' + running : null], ['Latest release', latest], ['Checked', upd.at ? clock(upd.at) : null]]),
       hint ? h('p', { class: 'hint', style: 'margin-top:8px', text: hint }) : null,
       notes,
+      h('div', { style: 'margin-top:8px' }, check('Install new releases automatically', cfg.updates, 'auto', { onchange: () => paint(box, '', () => {}) })),
+      h('p', { class: 'hint', text: auto
+        ? 'The bot checks GitHub every 6 hours. A new release is downloaded, its SHA-256 checked against the checksums GitHub publishes, and only then installed and restarted. Save to apply.'
+        : 'Off: you update with the button. On: the bot installs new releases itself, after checking their SHA-256.' }),
+      ast ? h('p', { class: 'small ' + (ast.state === 'failed' ? 'bad' : 'muted'), text: 'Automatic update to v' + ast.version + ': ' + ast.state + (ast.error ? ' (' + ast.error + ')' : '') + (ast.at ? ', ' + ago(ast.at) : '') }) : null,
       h('div', { class: 'row', style: 'margin-top:8px' },
         updAvailable() && !updRunning() ? h('button', { type: 'button', class: 'primary', text: 'Update to v' + i.latestVersion, onclick: startUpdate }) : null,
         url ? h('a', { href: url, target: '_blank', rel: 'noopener', text: 'Release notes' }) : null,
@@ -655,27 +731,29 @@ function tabStatus() {
     h('button', { type: 'button', text: 'Advert to neighbours', onclick: advert(false) }),
     h('button', { type: 'button', text: 'Advert to whole mesh', onclick: advert(true) }));
   const updBox = h('div'); // kept across refreshes; updCard repaints it only when its data changes
+  const compBox = h('div');
+  if (!ident.list && !ident.error) loadIdentities().then(() => companionCard(compBox));
   const refresh = () => {
     updCard(updBox);
+    if (!ident.busy) companionCard(compBox);
     const s = (rt && rt.status) || {};
     const empty = !rt || !Object.keys(rt).length;
     const c = (rt && rt.counters) || {};
-    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
+    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), v instanceof Node ? h('dd', {}, v) : h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
     const pill = (txt, good) => h('span', { class: 'pill ' + (good === true ? 'ok' : good === false ? 'warn' : ''), text: txt });
     const seen = (rt && rt.regions_seen) || {};
     const max = Math.max(1, ...Object.values(seen).map(Number));
     const names = { '*': '* unscoped', '?': '? unknown', direct: 'direct' };
     body.replaceChildren(
-      h('div', { class: 'grid' },
-        h('div', { class: 'card' }, h('h3', { text: 'Companion' }),
-          h('p', {}, pill(empty ? 'no data' : s.companion || 'unknown', empty ? undefined : s.companion === 'connected')),
-          kv([['Host', cfg.companion.host + ':' + cfg.companion.port], ['Uptime', rt && rt.started_at ? dur(Date.now() / 1000 - rt.started_at) : '-'], ['Last update', rt && rt.timestamp ? ago(rt.timestamp) : '-']])),
+      compBox,
+      h('div', { class: 'grid three' },
         h('div', { class: 'card' }, h('h3', { text: 'Node' }),
-          kv([['Name', s.node_name], ['Pubkey', s.pubkey], ['Position', s.latitude != null && s.longitude != null ? s.latitude + ', ' + s.longitude : null], ['Radio', s.radio ? radioLabel(s.radio) : null]])),
+          kv([['Name', s.node_name], ['Key', s.pubkey ? s.pubkey.slice(0, 8) + '…' + s.pubkey.slice(-8) : null], ['Position', mapLink(s.latitude, s.longitude) || null], ['Radio', s.radio ? radioLabel(s.radio) : null]])),
         h('div', { class: 'card' }, h('h3', { text: 'CoreScope' }),
           h('p', {}, pill(cfg.corescope.enabled ? 'on' : 'off', cfg.corescope.enabled ? true : undefined)),
-          h('p', { class: 'hint', text: cfg.corescope.enabled ? (cfg.corescope.base_url || 'No base URL set.') + ' · links via ' + shortenerLabel(cfg.corescope) + (hasMpath() ? ' · !mpath on' : '') + (cfg.corescope.regions !== false ? ' · region list on' : ' · region list off') : '!path replies with hop hashes only; !mpath is silent; no CoreScope region list.' }))),
-      updBox,
+          h('p', { class: 'hint', text: cfg.corescope.enabled ? (cfg.corescope.base_url || 'No base URL set.') + ' · links via ' + shortenerLabel(cfg.corescope) + (hasMpath() ? ' · !mpath on' : '') + (cfg.corescope.regions !== false ? ' · region list on' : ' · region list off') : '!path replies with hop hashes only; !mpath is silent; no CoreScope region list.' })),
+        updBox),
+      airtimeCard(rt && rt.tx),
       h('div', { class: 'card' }, h('h3', { text: 'Counters' }),
         h('div', { class: 'counters' }, Object.entries(c).map(([k, v]) => h('div', { class: 'counter' }, h('b', { text: String(v) }), h('span', { text: k }))))),
       h('div', { class: 'grid wide' },
@@ -759,6 +837,9 @@ function tabCommands() {
     const dm = sel(m, 'dm', [['', 'Inherit (' + (cfg.scope.allow_dm ? 'yes' : 'no') + ')'], ['true', 'Yes, answer DMs'], ['false', 'No, ignore DMs']],
       { map: (v) => (v === '' ? null : v === 'true') });
     dm.value = m.dm == null ? '' : String(m.dm);
+    const yl = sel(m, 'yield', [['', 'Default (' + (OWN_VIEW.has(m.id) ? 'no' : 'yes') + ')'], ['true', 'Yes, stand down'], ['false', 'No, always answer']],
+      { map: (v) => (v === '' ? null : v === 'true') });
+    yl.value = m.yield == null ? '' : String(m.yield);
     const mv = (delta) => () => { const j = i + delta; if (j < 0 || j >= cfg.commands.length) return; [cfg.commands[i], cfg.commands[j]] = [cfg.commands[j], cfg.commands[i]]; openCmds.add(m); changed(); renderList(); };
     d.append(h('div', { class: 'body stack' },
       h('div', { class: 'grid' },
@@ -773,7 +854,8 @@ function tabCommands() {
       h('div', { class: 'grid' },
         h('div', { class: 'field' }, h('span', { class: 'lbl', text: 'Channels' }), chips(m.channels, { suggest: channelNames, inherit: inheritChannels, aria: 'Add channel', ph: 'Channel name' })),
         h('div', { class: 'field' }, h('span', { class: 'lbl', text: 'Regions (* = unscoped)' }), chips(m.regions, { suggest: () => ['*', ...regionNames()], inherit: inheritRegions, aria: 'Add region', ph: '#region or *' })),
-        field('Direct messages', dm)),
+        field('Direct messages', dm),
+        field('Yield to other bots', yl, 'Skip the reply when another node answers @[sender] first. Replies that yield wait a little per hop, so the nearest bot answers.')),
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'sm', text: 'Move up', disabled: i === 0, onclick: mv(-1) }),
         h('button', { type: 'button', class: 'sm', text: 'Move down', disabled: i === cfg.commands.length - 1, onclick: mv(1) }),
@@ -835,7 +917,8 @@ function tabCommands() {
       tres.replaceChildren(h('div', { class: 'result' },
         h('p', {}, h('b', { text: res.matched ? 'Matched: ' + res.matched : 'No command matched' }), res.reason ? ' (' + res.reason + ')' : ''),
         res.reply ? h('p', { class: 'mono', text: res.reply }) : null,
-        res.reply ? h('span', { class: 'counter-bytes', text: bytes(res.reply) + ' bytes' }) : null,
+        res.reply ? h('span', { class: 'counter-bytes', text: bytes(res.reply) + ' bytes' + ((res.parts || []).length > 1 ? ', sent as ' + res.parts.length + ' parts:' : '') }) : null,
+        (res.parts || []).length > 1 ? h('ol', { class: 'mono' }, res.parts.map((p) => h('li', { text: p }))) : null,
         res.nudge ? h('p', {}, h('b', { text: 'Unscoped reply: ' }), h('span', { class: 'mono', text: res.nudge }), h('span', { class: 'muted', text: '  (sent only when the message is heard as a plain, unscoped flood)' })) : null));
     } else tres.replaceChildren(resultNode(r));
   } });
@@ -1181,7 +1264,9 @@ function tabScope() {
       h('div', { class: 'row sub-head' }, h('h3', { class: 'grow', text: 'Channel slots on the radio' }),
         h('button', { type: 'button', text: 'Add channel slot', onclick: () => { let n = 1; const used = new Set(cfg.channels.map((c) => c.idx)); while (used.has(n) && n < 40) n++; cfg.channels.push({ idx: n, name: '#' }); changed(); renderCh(); } }), prov),
       h('p', { class: 'hint', text: 'Slot 1 to 39 on the companion radio. Hashtag channels (#name) derive their key from the name; anything else needs a 32-hex secret. Save, then provision to write them to the radio.' }),
-      chRows, pres),
+      chRows, pres,
+      field('Also join, in any free slot', chips(cfg.join, { ph: '#name, then Enter', aria: 'Add a channel to join' }),
+        'Hashtag channels the bot joins in the slot that already has them, or else the first empty slot. It never overwrites a slot. #openbot is where OpenBot operators meet; remove it to stay out.')),
     h('div', { class: 'card stack' }, h('h2', { text: 'Other rules' }),
       h('div', { class: 'checks' },
         check('Answer direct messages by default', s, 'allow_dm', { onchange: sync }),
@@ -1201,6 +1286,31 @@ function flagOn(obj, key, label) {
   el.addEventListener('change', () => { obj[key] = el.checked; changed(); });
   return el;
 }
+/* admins: skip cooldowns and per-sender limits; may hide channels by DM. */
+function adminsCard() {
+  const box = h('div', { class: 'stack' });
+  const contacts = () => (rt && Array.isArray(rt.contacts) ? rt.contacts : []);
+  const pick = h('select', { 'aria-label': 'Add an admin from the companion\'s contacts', style: 'width:auto;max-width:260px' });
+  const render = () => {
+    pick.replaceChildren(h('option', { value: '', text: 'Add from contacts…' }),
+      ...contacts().filter((c) => !cfg.admins.some((a) => a.pubkey === c.pubkey)).map((c) => h('option', { value: c.pubkey, text: c.name + ' (' + c.pubkey.slice(0, 8) + ')' })));
+    box.replaceChildren(cfg.admins.length ? h('div', { class: 'stack' }, cfg.admins.map((a, i) => h('div', { class: 'row', style: 'align-items:flex-end' },
+      field('Name (on channels)', textIn(a, 'name', { ph: 'as it appears on channels' }), null, 'grow'),
+      field('Public key (in DMs)', textIn(a, 'pubkey', { mono: true, ph: '64 hex digits' }), null, 'grow'),
+      h('button', { type: 'button', class: 'sm danger', text: 'Remove', 'aria-label': 'Remove admin ' + (i + 1), onclick: () => { cfg.admins.splice(i, 1); changed(); render(); } }))))
+      : h('p', { class: 'muted', text: 'No admins.' }));
+  };
+  pick.addEventListener('change', () => {
+    const c = contacts().find((x) => x.pubkey === pick.value);
+    if (c) { cfg.admins.push({ name: c.name, pubkey: c.pubkey }); changed(); render(); }
+  });
+  render();
+  return h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Admins' }), pick,
+      h('button', { type: 'button', text: 'Add admin', onclick: () => { cfg.admins.push({ name: '', pubkey: '' }); changed(); render(); } })),
+    h('p', { class: 'hint', text: 'Admins skip the cooldowns, the per-sender cap and automatic bans; the hourly airtime budget still applies. In a DM an admin is known by key. On a channel only the name is sent (MeshCore channel messages carry no key), so anyone using an admin\'s name skips the limits there too, but gains nothing else: hiding a channel ("!channel del") takes a DM from the key.' }),
+    box);
+}
+
 function tabModeration() {
   const ab = cfg.auto_ban, lim = cfg.limits;
   const list = h('div');
@@ -1253,6 +1363,7 @@ function tabModeration() {
   refresh();
 
   return { el: h('div', {},
+    adminsCard(),
     h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Bans' }), add),
       h('p', { text: 'The bot ignores a banned sender: no command replies and no unscoped replies. Their messages still count in the roster and traffic, since that is what the radio heard.' }),
       h('p', { class: 'hint', text: 'Each pattern is a regular expression (Python syntax) searched anywhere in the sender\'s name, so anchor it to match a whole name: ^bob$. A channel sender is only a name, so anyone can use any name; on a DM the name is the contact name, or the first 8 hex digits of its key. Names are cut to 64 characters before matching. Avoid nested repeats such as (a+)+.' }),
@@ -1312,6 +1423,7 @@ const NOTIFY_EVENTS = [
   ['update', 'A new version is out', 'Checks GitHub every 6 hours while this is on, the same check as the update button, and tells you once per new version.'],
   ['ignored', 'Someone was ignored', 'A banned sender\'s command was ignored, or an automatic ban began. Once per sender per day, and at most 3 an hour.'],
   ['started', 'The bot started', 'When the bot starts or restarts, with the version it runs. Handy to confirm an update took.'],
+  ['channels', 'A new channel was found', 'Channel discovery confirmed a hashtag channel active nearby (see the Channels tab). Once per channel.'],
   ['problems', 'Something needs attention', 'New config problems after a save (how many, not what they say), the CoreScope region list failing 3 times running, or 3 messages failing to send within 10 minutes. Each kind at most every 6 hours.'],
 ];
 function tabNotify() {
@@ -1438,21 +1550,87 @@ function tabNotify() {
 
 // ---------------------------------------------------------------- tab: weather
 function tabWeather() {
-  const w = cfg.weather, node = cfg.node;
+  const w = cfg.weather;
   return { el: h('div', {},
     h('div', { class: 'card stack' }, h('h2', { text: 'Weather (!wx)' }),
       h('p', { class: 'hint', text: 'Users ask for a place: !wx 76131, !wx Karlsruhe, !wx 32.9,-97.3. Places are looked up with OpenStreetMap Nominatim and forecasts come from Open-Meteo. Both are free, need no key, and work worldwide.' }),
       h('div', { class: 'grid' },
         field('Units', sel(w, 'units', [['auto', 'Auto (by the place asked about)'], ['imperial', 'Imperial (F, mph)'], ['metric', 'Metric (C, km/h)']])),
         field('Default country for bare postal codes', textIn(w, 'default_country', { mono: true, ph: 'us' }), 'A bare 76131 is Fort Worth in the US and Karlsruhe in Germany. This picks which one; users can still type "76131 DE". Empty = worldwide.'),
-        field('Contact (optional)', textIn(w, 'contact', { mono: true, ph: 'you@example.com' }), 'Added to the User-Agent sent to Nominatim and Open-Meteo, as their usage policies ask.'))),
+        field('Contact (optional)', textIn(w, 'contact', { mono: true, ph: 'you@example.com' }), 'Added to the User-Agent sent to Nominatim and Open-Meteo, as their usage policies ask.')))) };
+}
+
+/* Licenses, attribution and what leaves the repeater (docs/ATTRIBUTION.md). */
+function tabAbout() {
+  const a = (href, text) => h('a', { href, target: '_blank', rel: 'noopener', text });
+  const table = (cols, rows) => h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { text: c })))),
+    h('tbody', {}, rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c)))))));
+  const p = (...kids) => h('p', {}, ...kids);
+  return { el: h('div', {},
+    h('div', { class: 'card stack' }, h('h2', { text: 'OpenBot' }),
+      p('Version ' + (runningVersion() || '?') + '. Free software under the ', a(REPO_URL + '/blob/main/LICENSE', 'MIT License'), '. Copyright (c) 2026 openhop-openbot-plugin contributors.'),
+      p('Source, issues and releases: ', a(REPO_URL, 'github.com/' + REPO), '.'),
+      h('p', { class: 'hint', text: 'The logo was generated with Google Gemini for this project.' })),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Data and services' }),
+      p('Weather data by ', a('https://open-meteo.com/', 'Open-Meteo.com'), ', licensed under ', a('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0'), '.'),
+      p('Place search by ', a('https://nominatim.org/', 'Nominatim'), '. Data © ', a('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors'), ', available under the ',
+        a('https://opendatacommons.org/licenses/odbl/', 'Open Database License'), '. Position links open ', a('https://www.openstreetmap.org/', 'OpenStreetMap'), '.'),
+      table(['Service', 'Used for', 'Terms'], [
+        ['Open-Meteo', '!wx forecasts', a('https://open-meteo.com/en/terms', 'Free for non-commercial use; CC BY 4.0')],
+        ['Nominatim', 'Turning the place in !wx into a position', a('https://operations.osmfoundation.org/policies/nominatim/', 'Usage policy: one request a second, identified, cached (all kept)')],
+        ['CoreScope (your server)', '!path map links, !mpath, region and channel lists', 'Its operator\'s terms'],
+        ['v.gd, is.gd, TinyURL, da.gd or your own', 'Short map links (optional)', 'Their own terms; only the map link is sent'],
+        ['GitHub', 'Update checks and automatic updates', a('https://docs.github.com/en/site-policy/github-terms/github-terms-of-service', 'GitHub terms')],
+      ]),
+      h('p', { class: 'hint', text: 'A !wx reply on air has no room for a credit line, so the attribution for its data is here and in the documentation. This page loads nothing from other sites: no web fonts, scripts or map tiles.' })),
+    h('div', { class: 'card stack' }, h('h2', { text: 'What leaves the repeater' }),
+      p('Nothing is sent anywhere unless a feature that needs it is in use. No telemetry.'),
+      table(['To', 'What is sent', 'When'], [
+        ['Nominatim', 'The place typed after !wx, the default country, and the User-Agent (OpenBot version and repository, plus your contact if set)', 'A !wx for a place not looked up in 30 days'],
+        ['Open-Meteo', 'The place\'s latitude and longitude, and the same User-Agent', 'A !wx not answered for that place in 10 minutes'],
+        ['Your CoreScope server', 'Hop and packet hashes; requests for its region and channel lists', 'When CoreScope is on'],
+        ['A link shortener', 'The CoreScope map link', 'When a shortener is chosen'],
+        ['GitHub', 'A request for this repository\'s releases (User-Agent: openhop-openbot/version, never your contact); the release wheel', 'Update notices or automatic updates on'],
+        ['The mesh, on #openbot', 'A signed status: version, uptime, on/off, airtime and budget, replies and drops in 24 h', 'When the bot is on #openbot'],
+      ])),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Software' }),
+      table(['Package', 'License', 'Notes'], [
+        [a('https://pypi.org/project/openhop-core/', 'openhop-core'), 'MIT', 'MeshCore protocol, packets and crypto'],
+        [a('https://github.com/pyca/pynacl', 'PyNaCl'), 'Apache-2.0', 'Ed25519 signatures; bundles libsodium (ISC)'],
+        [a('https://github.com/python-cffi/cffi', 'cffi'), 'MIT-0', 'Used by PyNaCl'],
+        [a('https://github.com/eliben/pycparser', 'pycparser'), 'BSD-3-Clause', 'Used by cffi'],
+        [a('https://www.pycryptodome.org/', 'PyCryptodome'), 'BSD-2-Clause, Unlicense and MIT', 'Used by openhop-core'],
+        [a('https://pyyaml.org/', 'PyYAML'), 'MIT', 'Used by openhop-core'],
+      ]),
+      p('OpenBot speaks the ', a('https://github.com/meshcore-dev/MeshCore', 'MeshCore'), ' companion protocol and packet formats (MIT) and runs as a plugin of openHop Repeater (', a('https://github.com/openhop-dev', 'openhop-dev'), ').')),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Acknowledgements' }),
+      h('ul', {},
+        h('li', {}, a('https://github.com/Dhovin/meshhub-bot-openhop/', 'Dhovin\'s meshhub-bot-openhop'), ' set the openHop plugin pattern OpenBot follows.'),
+        h('li', {}, a('https://github.com/mutiny19/porchlight-openhop-plugin', 'Porchlight'), ' (GPL-3.0) inspired careful sending, packet-sized replies with resend, channel discovery, one-click companion setup and verified updates. OpenBot borrowed ideas and measurements from it, not code.'),
+        h('li', { text: 'Everyone on the mesh who tested OpenBot and reported what broke.' })))) };
+}
+
+/* The bot as a node: its name, where it is, its clock, and its radio link. */
+function tabNode() {
+  const node = cfg.node;
+  const pos = mapLink(node.latitude, node.longitude, 'Show on a map');
+  return { el: h('div', {},
     h('div', { class: 'card stack' }, h('h2', { text: 'This node' }),
-      h('p', { class: 'hint', text: 'Position is used for !path distances. Timezone drives {time}, {date} and announcement schedules.' }),
       h('div', { class: 'grid' },
-        field('Node name', textIn(node, 'name')), field('Latitude', numIn(node, 'latitude', { nullable: true, min: -90, max: 90, ph: 'e.g. 32.9' })),
-        field('Longitude', numIn(node, 'longitude', { nullable: true, min: -180, max: 180, ph: 'e.g. -97.3' })),
-        field('Timezone (IANA)', textIn(node, 'timezone', { mono: true, ph: 'America/Chicago' })),
-        field('Units for distances', sel(node, 'units', [['imperial', 'Imperial'], ['metric', 'Metric']]))))) };
+        field('Node name', textIn(node, 'name'), 'Renames the radio when the bot connects. Empty keeps its current name.'),
+        field('Timezone (IANA)', textIn(node, 'timezone', { mono: true, ph: 'America/Chicago' }), 'For {time}, {date} and announcement schedules.'),
+        field('Units for distances', sel(node, 'units', [['imperial', 'Imperial'], ['metric', 'Metric']])))),
+    h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Position' }), pos || null),
+      h('p', { class: 'hint', text: 'Used for !path distances. Empty uses the position the companion advertises, if any.' }),
+      h('div', { class: 'grid' },
+        field('Latitude', numIn(node, 'latitude', { nullable: true, min: -90, max: 90, ph: 'e.g. 32.9' })),
+        field('Longitude', numIn(node, 'longitude', { nullable: true, min: -180, max: 180, ph: 'e.g. -97.3' })))),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Companion and radio' }),
+      h('p', { class: 'hint', text: 'Connect, Rotate key and Remove are on the Status tab. Change these only for a companion you set up by hand.' }),
+      h('div', { class: 'grid' },
+        field('Companion host', textIn(cfg.companion, 'host', { mono: true })), field('Companion port', numIn(cfg.companion, 'port', { min: 1, max: 65535, step: 1 })),
+        field('Path hash bytes', numIn(node, 'path_hash_bytes', { min: 1, max: 3, step: 1 }), 'Bytes per hop hash (1 to 3). Must match the mesh.'),
+        field('Preamble (symbols)', numIn(node, 'preamble_symbols', { min: 4, max: 64, step: 1 }), 'Only for the airtime estimate on the Usage tab. Most MeshCore radios use 16.')))) };
 }
 
 // ---------------------------------------------------------------- tab: send
@@ -1714,25 +1892,390 @@ function tabActivity() {
   refresh();
   return { el: h('div', {}, h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Activity' }), filters), h('div', { class: 'card' }, log)), refresh };
 }
-let nodeQ = '';
+/* Every node the bot knows, searched and sorted by the bot (store.search_nodes),
+ * a page at a time. */
+const NODES = { q: '', type: '', sort: 'last', desc: true, offset: 0, data: null, loading: false, err: '' };
+const NODE_COLS = [['name', 'Name'], ['type', 'Type'], [null, 'Key'], ['last', 'Last heard'], ['first', 'First heard'],
+  ['hops', 'Hops', 'num'], ['snr', 'SNR', 'num'], ['adverts', 'Adverts', 'num'], [null, 'Position']];
 function tabNodes() {
   const body = h('div');
-  const q = h('input', { type: 'search', placeholder: 'Filter by name, key or type', 'aria-label': 'Filter nodes', autocomplete: 'off' });
-  q.value = nodeQ; q.addEventListener('input', () => { nodeQ = q.value; refresh(); });
+  const q = h('input', { type: 'search', placeholder: 'Name, or the start of a key', 'aria-label': 'Search nodes', autocomplete: 'off' });
+  q.value = NODES.q;
+  const typeSel = h('select', { 'aria-label': 'Node type', style: 'width:auto' });
+  let timer = null;
+  const load = async () => {
+    NODES.loading = true; NODES.err = ''; paint();
+    const r = await runAction('nodes', { q: NODES.q, type: NODES.type, sort: NODES.sort, desc: NODES.desc, offset: NODES.offset, limit: 100 }, { readOnly: true, timeout: 15000 });
+    NODES.loading = false;
+    const res = r && r.result;
+    if (!res) NODES.err = r ? 'The bot did not answer. Is it running?' : 'Could not ask the bot.';
+    else if (!res.ok) NODES.err = res.error || 'The search failed.';
+    else NODES.data = res;
+    paint();
+  };
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { NODES.q = q.value.trim(); NODES.offset = 0; load(); }, 500); });
+  q.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { clearTimeout(timer); NODES.q = q.value.trim(); NODES.offset = 0; load(); } });
+  typeSel.addEventListener('change', () => { NODES.type = typeSel.value; NODES.offset = 0; load(); });
+  const sortBy = (key) => () => {
+    if (NODES.sort === key) NODES.desc = !NODES.desc;
+    else { NODES.sort = key; NODES.desc = key === 'last' || key === 'adverts'; }
+    NODES.offset = 0; load();
+  };
+  const paint = () => {
+    const d = NODES.data;
+    const types = (d && d.types) || {};
+    const all = Object.values(types).reduce((a, b) => a + b, 0);
+    typeSel.replaceChildren(h('option', { value: '', text: 'All types' + (d ? ' (' + all + ')' : '') }),
+      ...Object.keys(types).sort().map((t) => h('option', { value: t, text: t + ' (' + types[t] + ')' })));
+    typeSel.value = NODES.type;
+    const head = h('tr', {}, NODE_COLS.map(([key, label, cls]) => {
+      const on = key && NODES.sort === key;
+      return h('th', { class: cls || '', 'aria-sort': on ? (NODES.desc ? 'descending' : 'ascending') : null },
+        key ? h('button', { type: 'button', class: 'th-sort' + (on ? ' on' : ''), onclick: sortBy(key), text: label + (on ? (NODES.desc ? ' ▼' : ' ▲') : '') }) : label);
+    }));
+    const rows = (d && d.nodes) || [];
+    const from = d ? d.offset + 1 : 0, to = d ? d.offset + rows.length : 0;
+    const pager = d && d.total > d.limit ? h('div', { class: 'row' },
+      h('button', { type: 'button', text: 'Previous', disabled: NODES.loading || d.offset === 0, onclick: () => { NODES.offset = Math.max(0, d.offset - d.limit); load(); } }),
+      h('button', { type: 'button', text: 'Next', disabled: NODES.loading || to >= d.total, onclick: () => { NODES.offset = d.offset + d.limit; load(); } })) : null;
+    body.replaceChildren(...[      // the DOM prints null as "null": drop empty slots
+      h('div', { class: 'row', style: 'margin-bottom:8px' },
+        h('span', { class: 'muted small grow', text: NODES.loading ? 'Searching…' : d ? (d.total ? 'Showing ' + from + '–' + to + ' of ' + d.total.toLocaleString() : '') : '' }), pager),
+      NODES.err ? h('p', { class: 'bad', text: NODES.err }) : null,
+      rows.length ? h('div', { class: 'tablewrap card' + (NODES.loading ? ' busy' : '') }, h('table', {}, h('thead', {}, head),
+        h('tbody', {}, rows.map((n) => h('tr', {},
+          h('td', { text: n.name || '(unnamed)' }), h('td', { text: n.type || '' }),
+          h('td', { class: 'mono', title: n.pubkey, text: String(n.pubkey || '').slice(0, 8) }),
+          h('td', { title: n.last_heard ? new Date(n.last_heard * 1000).toLocaleString() : '', text: n.last_heard ? ago(n.last_heard) : '' }),
+          h('td', { title: n.first_heard ? new Date(n.first_heard * 1000).toLocaleString() : '', text: n.first_heard ? ago(n.first_heard) : '' }),
+          h('td', { class: 'num', text: n.hops ?? '' }), h('td', { class: 'num', text: n.snr ?? '' }), h('td', { class: 'num', text: n.adverts ?? '' }),
+          h('td', {}, mapLink(n.latitude, n.longitude)))))))
+        : d && !NODES.loading ? h('p', { class: 'muted', text: NODES.q || NODES.type ? 'No nodes match.' : 'No nodes heard yet. They appear as the radio hears adverts and messages.' })
+          : NODES.loading ? null : h('p', { class: 'muted', text: 'Loading nodes…' }),
+      pager ? h('div', { style: 'margin-top:8px' }, pager.cloneNode(true)) : null].filter(Boolean));
+    // cloneNode drops listeners: rebuild the bottom pager's handlers
+    if (pager) {
+      const [prev, next] = body.lastChild.querySelectorAll('button');
+      prev.onclick = () => { NODES.offset = Math.max(0, d.offset - d.limit); load(); };
+      next.onclick = () => { NODES.offset = d.offset + d.limit; load(); };
+    }
+  };
+  paint();
+  load();
+  const r = (rt && rt.roster) || {};
+  return { el: h('div', {},
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Nodes' }),
+      h('span', { class: 'pill', text: (r.nodes ?? 0) + ' nodes known' }), h('span', { class: 'pill', text: (r.repeaters ?? 0) + ' repeaters' })),
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, h('div', { class: 'grow' }, q), typeSel,
+      h('button', { type: 'button', text: 'Refresh', onclick: load })),
+    body) };
+}
+
+// ---------------------------------------------------------------- tab: channels
+const CHANNEL_SRC = { public: 'well-known key', slot: 'bot slot', builtin: 'common name', operator: 'your list', page: 'added here', corescope: 'CoreScope', chat: 'seen in chat', onair: 'suggested on air' };
+function tabChannels() {
+  const d = cfg.discovery;
+  const contacts = () => (rt && Array.isArray(rt.contacts) ? rt.contacts : []);
+  const nameOf = (pk) => { const c = contacts().find((x) => String(x.pubkey).toLowerCase().startsWith(String(pk).toLowerCase())); return c ? c.name : ''; };
+  const body = h('div');
+  const peersBox = h('div');
+  const addIn = h('input', { class: 'mono', placeholder: '#name', 'aria-label': 'Channel name to try', autocomplete: 'off' });
+  const addBtn = h('button', { type: 'button', text: 'Try this name', onclick: async () => {
+    const v = addIn.value.trim();
+    if (!validChan(v)) { toast('A channel name is # then up to 31 letters, digits, _ or -.', true); return; }
+    addBtn.disabled = true;
+    const r = await runAction('channel_add', { name: v });
+    addBtn.disabled = false;
+    const res = r && r.result;
+    if (!res) return;
+    if (!res.ok) { toast(res.error || 'Failed', true); return; }
+    const o = res;      // mailbox results are flat: {ok, status, name, heard}
+    toast({ listed: o.name + ': listed, ' + o.heard + ' packets heard', already: o.name + ' is already listed', shown: o.name + ' is shown again', pending: o.name + ': not heard yet; it will be listed when it is' }[o.status] || o.status);
+    addIn.value = '';
+  } });
+  const act = async (action, name) => { const r = await runAction(action, { name }); if (r && r.result && !r.result.ok) toast(r.result.error || 'Failed', true); };
+  const fetchBtn = h('button', { type: 'button', class: 'sm', text: 'Fetch now', onclick: async () => {
+    fetchBtn.disabled = true;
+    const r = await runAction('channel_names', {}, { timeout: 30000 });
+    fetchBtn.disabled = false;
+    const res = r && r.result;
+    if (res) toast(res.ok ? 'CoreScope knows ' + res.names + ' names; ' + res.listed + ' newly listed' : res.error, !res.ok);
+  } });
   const refresh = () => {
-    const r = (rt && rt.roster) || {};
-    const all = r.recent || [];
-    const f = nodeQ.trim().toLowerCase();
-    const rows = all.filter((n) => !f || [n.name, n.pubkey, n.type].some((x) => String(x || '').toLowerCase().includes(f)));
-    body.replaceChildren(
-      h('div', { class: 'row', style: 'margin-bottom:8px' }, h('span', { class: 'pill', text: (r.nodes ?? 0) + ' nodes known' }), h('span', { class: 'pill', text: (r.repeaters ?? 0) + ' repeaters' }), h('span', { class: 'muted small', text: 'Showing ' + rows.length + ' of the ' + all.length + ' most recent' })),
-      rows.length ? h('div', { class: 'tablewrap card' }, h('table', {}, h('thead', {}, h('tr', {}, ['Name', 'Type', 'Key', 'Last heard', 'Hops', 'SNR', 'Position'].map((t, i) => h('th', { class: i >= 4 && i < 6 ? 'num' : '', text: t })))),
-        h('tbody', {}, rows.map((n) => h('tr', {}, h('td', { text: n.name || '(unnamed)' }), h('td', { text: n.type || '' }), h('td', { class: 'mono', text: n.pubkey || '' }), h('td', { text: ago(n.last_heard) }),
-          h('td', { class: 'num', text: n.hops ?? '' }), h('td', { class: 'num', text: n.snr ?? '' }), h('td', { class: 'mono', text: n.latitude != null && n.longitude != null ? n.latitude + ', ' + n.longitude : '' }))))))
-        : h('p', { class: 'muted', text: all.length ? 'No nodes match the filter.' : 'No nodes heard yet.' }));
+    const ob = (rt && rt.openbots) || {};
+    const running = runningVersion();
+    const peers = ob.peers || [];
+    peersBox.replaceChildren(h('div', { class: 'card stack' }, h('h2', { text: 'OpenBots on #openbot' }),
+      h('p', { class: 'hint', text: ob.slot == null
+        ? 'Not on #openbot. Add it under "Also join" on the Scope & Regions tab to meet other OpenBots there.'
+        : 'On #openbot (slot ' + ob.slot + '). OpenBots there share a signed status (version, uptime, airtime, load) at start and every 6 hours, as channel data that chat apps do not show. Only statuses whose signature checks out are listed. Last status sent: ' + (ob.status_at ? ago(ob.status_at) : 'not yet') + '.' + (ob.load_factor > 1 ? ' Neighbours are busy: this bot waits ' + ob.load_factor.toFixed(1) + 'x as long for quiet air.' : '') }),
+      peers.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['OpenBot', 'Version', 'On', 'Up', 'Airtime (last h)', 'Replies 24 h', 'Dropped 24 h', 'Hops', 'Last status'].map((t) => h('th', { text: t })))),
+        h('tbody', {}, peers.map((p) => {
+          const rel = running && p.version ? cmpVer(p.version, running) : 0;
+          return h('tr', {}, h('td', { title: p.pubkey, text: p.name }),
+            h('td', { class: 'mono' + (rel > 0 ? ' warn' : ''), text: p.version + (rel > 0 ? ' (newer)' : rel < 0 ? ' (older)' : '') }),
+            h('td', { text: p.active ? 'yes' : 'off' }), h('td', { text: dur(p.uptime_s) }),
+            h('td', { text: p.airtime_s.toFixed(1) + ' / ' + p.budget_s + ' s' }), h('td', { text: p.replies }), h('td', { text: p.dropped }),
+            h('td', { text: p.hops ?? '' }), h('td', { text: ago(p.last_seen) }));
+        }))))
+        : h('p', { class: 'muted', text: 'No other OpenBots heard yet.' })));
+    const x = (rt && rt.discovery) || {};
+    const rows = x.channels || [];
+    const cs = x.corescope || {};
+    body.replaceChildren(h('div', { class: 'card stack' },
+      h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Channels heard nearby' }), cs.enabled ? fetchBtn : null),
+      h('div', { class: 'row' },
+        h('span', { class: 'pill', text: rows.filter((r) => !r.hidden).length + ' channels found' }),
+        h('span', { class: 'pill', text: (x.private_7d ?? 0) + ' private or unknown (7 days)' }),
+        h('span', { class: 'muted small', text: (x.candidates ?? 0) + ' names being tried, ' + (x.samples ?? 0) + ' packets kept to test them on' })),
+      rows.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Channel', '24 h', '7 days', 'Found by', 'First heard', 'Last heard', ''].map((t, i) => h('th', { class: i === 1 || i === 2 ? 'num' : '', text: t })))),
+        h('tbody', {}, rows.map((r) => h('tr', { class: r.hidden ? 'muted' : '' },
+          h('td', { class: 'mono', text: r.name + (r.hidden ? ' (hidden)' : '') }), h('td', { class: 'num', text: r.day }), h('td', { class: 'num', text: r.week }),
+          h('td', { text: (CHANNEL_SRC[r.source] || r.source) + (r.added_by ? ' (' + r.added_by + ')' : '') }),
+          h('td', { text: r.first_heard ? ago(r.first_heard) : '' }), h('td', { text: r.last_heard ? ago(r.last_heard) : '' }),
+          h('td', {}, r.source === 'slot' || r.source === 'public' ? null : h('button', { type: 'button', class: 'sm', text: r.hidden ? 'Show' : 'Hide', 'aria-label': (r.hidden ? 'Show ' : 'Hide ') + r.name, onclick: () => act(r.hidden ? 'channel_show' : 'channel_hide', r.name) })))))))
+        : h('p', { class: 'muted', text: x.enabled === false ? 'Channel discovery is off.' : 'No channels found yet. They appear as the radio hears traffic on a channel whose name the bot has tried.' }),
+      h('p', { class: 'hint', text: cs.enabled ? 'Names from CoreScope: ' + (cs.error ? 'failed (' + cs.error + ')' : cs.fetched_at ? cs.names + ', fetched ' + ago(cs.fetched_at) : 'not fetched yet') + '.' : 'CoreScope names are off (or CoreScope is).' })));
   };
   refresh();
-  return { el: h('div', {}, h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Nodes' }), q), body), refresh };
+  return { el: h('div', {},
+    body,
+    peersBox,
+    h('div', { class: 'card stack' }, h('h2', { text: 'Try a name' }),
+      h('p', { class: 'hint', text: 'Hashtag channels have a key anyone can work out from the name. The bot keeps a few packets from channels it does not know and lists a name once its key decrypts one. Nothing is said on air, and no message text is kept. Anyone can also send "!channel add #name".' }),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, addIn), addBtn)),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Discovery settings' }),
+      h('div', {}, check('Find channels', d, 'enabled'), h('p', { class: 'hint', text: 'Listen for hashtag channels on traffic the radio hears.' })),
+      h('div', {}, check('Try the channel names CoreScope knows', d, 'corescope'), h('p', { class: 'hint', text: 'Every 30 minutes, from CoreScope\'s channel list (needs CoreScope on). "!channel" also lists the ones CoreScope saw active in the last 24 hours.' })),
+      field('Your names to try', chips(d.names, { ph: '#name, then Enter', aria: 'Add a channel name' }), 'Common names (#test, #bot, #weather...) and your regions are always tried, as are #tags people mention in chat.'),
+      h('p', { class: 'hint', text: 'Hiding a channel on air ("!channel del #name") takes a DM from an admin: set admins on the Moderation tab.' + (d.admins.length ? ' These keys, set here before, can too: ' + d.admins.map((a) => nameOf(a) || a.slice(0, 12)).join(', ') + '.' : '') })),
+  ), refresh };
+}
+
+// ---------------------------------------------------------------- config backups
+/* The bot keeps a copy of config.json on every change and before an automatic
+ * update (backups.py). Restore loads one into the form; nothing changes until
+ * Save. The companion address and the setup state stay as they are now: an old
+ * copy may point at a companion that was rotated away. */
+function backupsCard() {
+  const list = h('div');
+  const when = (t) => new Date(t * 1000).toLocaleString();
+  const fetchOne = async (id) => {
+    const r = await runAction('backup_get', { id }, { timeout: 15000 });
+    const res = r && r.result;
+    if (!res) return null;
+    if (!res.ok) { toast(res.error || 'Could not read the backup', true); return null; }
+    return res.config;
+  };
+  const restore = (b) => async () => {
+    if (!confirm('Load the configuration saved ' + when(b.saved_at) + ' into the form?\n\nYour companion address stays as it is now. Nothing changes until you press Save.')) return;
+    const c = await fetchOne(b.id);
+    if (!c) return;
+    const keep = { companion: clone(cfg.companion), setup: clone(cfg.setup || {}) };
+    cfg = deepMerge(DEFAULTS, c);
+    Object.assign(cfg, keep);
+    draw();
+    toast('Loaded the backup from ' + when(b.saved_at) + '. Review the tabs, then Save to apply it.');
+  };
+  const download = (b) => async () => {
+    const c = await fetchOne(b.id);
+    if (!c) return;
+    const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(c, null, 2)], { type: 'application/json' })), download: 'openbot-config-' + b.id + '.json' });
+    document.body.append(a); a.click(); a.remove();
+  };
+  const show = async () => {
+    showBtn.disabled = true;
+    const r = await runAction('backups', {}, { timeout: 15000 });
+    showBtn.disabled = false;
+    const res = r && r.result;
+    if (!res) return;
+    if (!res.ok) { toast(res.error || 'Could not list backups', true); return; }
+    const rows = res.backups || [];
+    list.replaceChildren(rows.length ? h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Saved', 'Version', 'What changed', ''].map((t) => h('th', { text: t })))),
+      h('tbody', {}, rows.map((b) => h('tr', {}, h('td', { text: when(b.saved_at) }), h('td', { class: 'mono', text: b.version || '' }),
+        h('td', { text: [b.reason, (b.config_changes || []).join(', ')].filter(Boolean).join(': ') }),
+        h('td', {}, h('div', { class: 'row' }, h('button', { type: 'button', class: 'sm', text: 'Restore', onclick: restore(b) }), h('button', { type: 'button', class: 'sm', text: 'Download', onclick: download(b) }))))))))
+      : h('p', { class: 'muted', text: 'No backups yet. One is made the next time the configuration changes.' }));
+  };
+  const showBtn = h('button', { type: 'button', text: 'Show backups', onclick: show });
+  return h('div', { class: 'card stack' }, h('h2', { text: 'Backups' }),
+    h('p', { class: 'hint', text: 'The bot keeps a copy of the configuration every time it changes, and before an automatic update: the last 50, and one a day for 30 days. Restore loads a copy into the form (your companion address stays); Save applies it. Copies hold the same secrets as the configuration and stay on the repeater.' }),
+    h('div', { class: 'row' }, showBtn), list);
+}
+
+// ---------------------------------------------------------------- companion setup
+/* Connect, Turn off/on, Rotate key and Remove, through openHop's identity API.
+ * openHop starts a new companion at once, but a deleted one keeps its port
+ * until openHop restarts, so every new companion gets a port nobody used
+ * since then (setup.retired). A Remove that fails stays shown, with Retry,
+ * until it succeeds or the companion is gone. */
+const ident = { list: null, error: '', started: null, busy: '' };
+const isLocalHost = (host) => ['127.0.0.1', 'localhost', '::1', ''].includes(String(host || '').trim());
+/* setup as it stands now (read only): ports freed by an openHop restart and
+ * a failed remove whose companion is gone are left out. */
+function readSetup() {
+  const raw = isObj(cfg.setup) ? cfg.setup : {};
+  const retired = (Array.isArray(raw.retired) ? raw.retired : []).filter((r) => isObj(r) && (!ident.started || r.at > ident.started));
+  let failed = isObj(raw.remove_failed) ? raw.remove_failed : null;
+  if (failed && ident.list && !ident.list.some((c) => c.name === failed.name)) failed = null;
+  return { retired, remove_failed: failed };
+}
+/* For an action that saves: setup, tidied, to change. */
+function setupState() { cfg.setup = clone(readSetup()); return cfg.setup; }
+async function loadIdentities() {
+  try {
+    const r = await api('GET', API_IDENTITIES);
+    ident.list = ((r.data || {}).configured_companions) || [];
+    ident.error = '';
+  } catch (e) {
+    if (e.auth) return;
+    ident.error = e.message;
+  }
+  try {
+    const r = await api('GET', API_STATS);
+    const st = isObj(r.data) ? r.data : r;
+    if (typeof st.uptime_seconds === 'number') ident.started = Date.now() / 1000 - st.uptime_seconds;
+  } catch (e) { /* only frees held ports sooner */ }
+}
+const compPort = (c) => Number((c.settings || {}).tcp_port);
+function ourCompanion() {
+  if (!ident.list || !isLocalHost(cfg.companion.host)) return null;
+  return ident.list.find((c) => compPort(c) === Number(cfg.companion.port)) || null;
+}
+function freePort() {
+  const used = new Set([...(ident.list || []).map(compPort), ...readSetup().retired.map((r) => r.port)]);
+  for (let p = 5001; p < 5100; p++) if (!used.has(p)) return p;
+  throw new Error('No free port from 5001 to 5099. Restart openHop to free the ports of removed companions.');
+}
+function freeName(base) {
+  const names = new Set((ident.list || []).map((c) => c.name));
+  base = String(base || 'OpenBot').replace(/-\d+$/, '');
+  if (!names.has(base)) return base;
+  for (let i = 2; ; i++) if (!names.has(base + '-' + i)) return base + '-' + i;
+}
+async function commitSetup() {
+  await postConfig(cfg);
+  savedStr = JSON.stringify(cfg);
+  chrome();
+}
+async function createCompanion(nodeName, name) {
+  const port = freePort();
+  const r = await api('POST', API_CREATE_ID, { name: freeName(name), type: 'companion',
+    settings: { node_name: nodeName, tcp_port: port, bind_address: '127.0.0.1' } });
+  return { port, name: (r.data || {}).name, later: /restart required/i.test(r.message || '') };
+}
+async function removeCompanion(name, port) {
+  const st = setupState();
+  try {
+    const r = await api('DELETE', API_DELETE_ID + '?name=' + encodeURIComponent(name) + '&type=companion');
+    st.remove_failed = null;
+    st.retired.push({ port, at: Date.now() / 1000 });
+    return { ok: true, later: /restart required/i.test(r.message || '') };
+  } catch (e) {
+    if (e.auth) throw e;
+    st.remove_failed = { name, port, error: e.message, at: Date.now() / 1000 };
+    return { ok: false, error: e.message };
+  }
+}
+async function waitConnected(port, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 1500));
+    await fetchRuntime();
+    const s = (rt && rt.status) || {};
+    if (Number(s.companion_port) === port && s.companion === 'connected') return true;
+  }
+  return false;
+}
+function companionCard(box) {
+  const s = (rt && rt.status) || {};
+  const st = readSetup();
+  const ours = ourCompanion();
+  const pill = (txt, good) => h('span', { class: 'pill ' + (good === true ? 'ok' : good === false ? 'warn' : ''), text: txt });
+  const run = (label, fn) => async (ev) => {
+    if (isDirty()) { toast('Save or revert your edits first: this saves the configuration.', true); return; }
+    ident.busy = label; companionCard(box);
+    try { await fn(ev); } catch (e) { if (!e.auth) toast(label + ' failed: ' + e.message, true); }
+    ident.busy = '';
+    await loadIdentities(); companionCard(box);
+  };
+  const connect = run('Connect', async () => {
+    await loadIdentities();
+    setupState();
+    const made = await createCompanion((cfg.node.name || '').trim() || 'OpenBot', 'OpenBot');
+    cfg.companion.host = '127.0.0.1'; cfg.companion.port = made.port; cfg.active = true;
+    await commitSetup();
+    toast(made.later ? 'Companion ' + made.name + ' created; openHop must restart to start it.' : 'Companion ' + made.name + ' created on port ' + made.port + '. The bot connects within a few seconds.');
+  });
+  const toggle = run(cfg.active === false ? 'Turn on' : 'Turn off', async () => {
+    cfg.active = cfg.active === false;
+    await commitSetup();
+    toast(cfg.active ? 'Turned on.' : 'Turned off: nothing more goes out, and anything queued was cancelled. The bot keeps listening.');
+  });
+  const rotate = run('Rotate key', async () => {
+    const old = ourCompanion();
+    if (!old) return;
+    if (!confirm('Give the bot a new key?\n\nThe mesh sees it as a new node: DMs to the old key stop working, and anyone who saved it as a contact has to add it again. The bot moves to a new companion (same name on air, new port) and the old one is removed.')) return;
+    await loadIdentities();
+    setupState();
+    const made = await createCompanion((old.settings || {}).node_name || cfg.node.name || 'OpenBot', old.name);
+    if (made.later) { toast('The new companion needs an openHop restart before it works. The bot stays on the old one; remove ' + made.name + ' or restart openHop and rotate again.', true); return; }
+    const oldPort = compPort(old);
+    cfg.companion.port = made.port;
+    await commitSetup();
+    if (!(await waitConnected(made.port, 30000))) {
+      toast('The bot did not connect to the new companion within 30 s; the old one is kept. Check the Activity tab.', true);
+      return;
+    }
+    const res = await removeCompanion(old.name, oldPort);
+    await commitSetup();
+    toast(res.ok ? 'New key in use. The old companion ' + old.name + ' is removed.' : 'New key in use, but removing ' + old.name + ' failed: ' + res.error, !res.ok);
+  });
+  const remove = run('Remove', async () => {
+    const old = ourCompanion();
+    if (!old || !confirm('Remove the bot\'s companion ' + old.name + ' from openHop?\n\nThe bot turns off and its key is gone for good. Connect makes a new one.')) return;
+    cfg.active = false;
+    setupState();
+    const res = await removeCompanion(old.name, compPort(old));
+    await commitSetup();
+    toast(res.ok ? 'Removed ' + old.name + (res.later ? '; openHop frees its port when it restarts.' : '.') : 'Remove failed: ' + res.error, !res.ok);
+  });
+  const retry = run('Retry', async () => {
+    const f = st.remove_failed;
+    if (!f) return;
+    setupState();
+    const res = await removeCompanion(f.name, f.port);
+    await commitSetup();
+    toast(res.ok ? 'Removed ' + f.name + '.' : 'Still failing: ' + res.error, !res.ok);
+  });
+  const busy = !!ident.busy;
+  const btn = (text, fn, cls) => h('button', { type: 'button', class: cls || '', text: ident.busy === text ? text + '…' : text, disabled: busy, onclick: fn });
+  let main;
+  if (!isLocalHost(cfg.companion.host)) {
+    main = h('p', { class: 'hint', text: 'The companion is at ' + cfg.companion.host + ':' + cfg.companion.port + ', not on this repeater. Manage it there.' });
+  } else if (ident.error) {
+    main = h('div', {}, h('p', { class: 'muted', text: 'Could not read openHop\'s companions: ' + ident.error }), btn('Try again', run('Try again', async () => {})));
+  } else if (!ident.list) {
+    main = h('p', { class: 'muted', text: 'Checking openHop…' });
+  } else if (!ours) {
+    main = h('div', { class: 'stack' },
+      h('p', {}, 'No companion on port ' + cfg.companion.port + '. ', h('b', { text: 'Connect' }), ' creates one for the bot (named OpenBot, on a free port, only reachable from this repeater) and points the bot at it.'),
+      h('div', { class: 'row' }, btn('Connect', connect, 'primary')));
+  } else {
+    const on = cfg.active !== false;
+    main = h('div', { class: 'stack' },
+      h('p', {}, pill(on ? (s.companion === 'connected' ? 'on, connected' : 'on, connecting') : 'turned off', on ? s.companion === 'connected' : false), ' ',
+        h('b', { text: ours.name }), ' · on air as ', h('b', { text: (ours.settings || {}).node_name || '?' }), ' · port ' + compPort(ours) + ' · key ',
+        h('span', { class: 'mono', text: String(ours.public_key || '').slice(0, 12) || '?' })),
+      h('div', { class: 'row' }, btn(on ? 'Turn off' : 'Turn on', toggle), btn('Rotate key', rotate), h('span', { class: 'grow' }), btn('Remove', remove, 'danger')),
+      h('p', { class: 'hint', text: 'Turn off stops everything going out at once (queued replies included) but keeps listening. Rotate key gives the bot a new identity on the mesh without restarting openHop.' }));
+  }
+  const conn = h('dl', { class: 'kv' }, [['Address', cfg.companion.host + ':' + cfg.companion.port],
+    ['Uptime', rt && rt.started_at ? dur(Date.now() / 1000 - rt.started_at) : '-'], ['Last update', rt && rt.timestamp ? ago(rt.timestamp) : '-']]
+    .map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]));
+  box.replaceChildren(h('div', { class: 'card stack' }, h('h3', { text: 'Bot companion' }), main, conn,
+    st.remove_failed ? h('div', { class: 'row' }, pill('remove failed', false), h('span', { class: 'grow', text: st.remove_failed.name + ': ' + st.remove_failed.error }), btn('Retry', retry)) : null,
+    st.retired.length ? h('p', { class: 'hint', text: 'Held until openHop restarts (removed companions): port ' + st.retired.map((r) => r.port).join(', ') + '.' }) : null));
 }
 
 // ---------------------------------------------------------------- tab: corescope
@@ -1807,16 +2350,22 @@ function tabAdvanced() {
   });
   load();
   return { el: h('div', {},
-    h('div', { class: 'card stack' }, h('h2', { text: 'Companion & node' }),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Logging' }),
       h('div', { class: 'grid' },
-        field('Companion host', textIn(cfg.companion, 'host', { mono: true })), field('Companion port', numIn(cfg.companion, 'port', { min: 1, max: 65535, step: 1 })),
-        field('path_hash_bytes', numIn(cfg.node, 'path_hash_bytes', { min: 1, max: 3, step: 1 }), 'Bytes per hop hash (1 to 3). Must match the mesh.'),
-        field('Preamble (symbols)', numIn(cfg.node, 'preamble_symbols', { min: 4, max: 64, step: 1 }), 'Only for the airtime estimate on the Usage tab. Most MeshCore radios use 16.'),
-        field('Log level', sel(cfg, 'log_level', ['DEBUG', 'INFO', 'WARNING', 'ERROR'].map((x) => [x, x]))))),
+        field('Log level', sel(cfg, 'log_level', ['DEBUG', 'INFO', 'WARNING', 'ERROR'].map((x) => [x, x])), 'What goes in the plugin log. DEBUG is noisy.'))),
     h('div', { class: 'card stack' }, h('h2', { text: 'Limits' }),
       h('div', { class: 'grid' },
-        field('Gap between transmissions (s)', numIn(cfg.limits, 'tx_gap_s', { min: 0 })), field('Max transmissions per minute', numIn(cfg.limits, 'tx_max_per_min', { min: 0, step: 1 }))),
+        field('Gap between transmissions (s)', numIn(cfg.limits, 'tx_gap_s', { min: 0 })), field('Max transmissions per minute', numIn(cfg.limits, 'tx_max_per_min', { min: 0, step: 1 })),
+        field('Airtime per hour (s)', numIn(cfg.limits, 'tx_airtime_s_per_hour', { min: 1, max: 3600 }), '36 = a 1% duty cycle. Counts everything the bot sends, kept across restarts. A frame that would go over is dropped.'),
+        field('Quiet air (s)', numIn(cfg.limits, 'quiet_s', { min: 0, max: 30 }), 'Wait until nothing has been heard for this long before sending. 0 turns it off.'),
+        field('Longest wait for quiet air (s)', numIn(cfg.limits, 'quiet_max_s', { min: 0, max: 60 }), 'Then send anyway, so a busy mesh can\'t silence the bot.'),
+        field('Yield: wait per hop (s)', numIn(cfg.limits, 'yield_hop_s', { min: 0, max: 30 }), 'For replies that yield to other bots (see each command). Up to 6 hops.'),
+        field('Yield: random extra wait (s)', numIn(cfg.limits, 'yield_jitter_s', { min: 0, max: 30 })),
+        field('Largest packet (bytes)', numIn(cfg.limits, 'max_packet_bytes', { min: 64, max: 255, step: 1 }), 'Longer messages go out as numbered parts (1/3, 2/3, ...). Small packets get through a busy mesh far more often; 99 is a good size.'),
+        field('Most parts per message', numIn(cfg.limits, 'max_parts', { min: 1, max: 8, step: 1 }), 'Anything longer is cut and ends with \u2026. A requester can send "2/3" to get part 2 again.'),
+        field('Gap between parts (s)', numIn(cfg.limits, 'part_gap_s', { min: 0, max: 60 }), 'Plus quiet air. Too short and a part collides with repeaters still relaying the one before.')),
       h('p', { class: 'hint', text: 'Per-sender limits are on the Moderation tab.' })),
+    backupsCard(),
     h('div', { class: 'card stack' }, h('h2', { text: 'Raw JSON' }),
       h('p', { class: 'hint', text: 'The whole configuration, including keys this console does not know about. Applying replaces the form state; nothing is saved until you press Save.' }),
       raw, h('div', { class: 'row' },
@@ -1827,20 +2376,39 @@ function tabAdvanced() {
         h('button', { type: 'button', text: 'Reset from form', onclick: load }), status))) };
 }
 
-// ---------------------------------------------------------------- shell
-const BUILDERS = { status: tabStatus, commands: tabCommands, scope: tabScope, moderation: tabModeration, announce: tabAnnounce, notify: tabNotify, weather: tabWeather, send: tabSend, activity: tabActivity, usage: tabUsage, nodes: tabNodes, corescope: tabCoreScope, advanced: tabAdvanced };
+function airtimeCard(tx) {
+  if (!tx) return null;
+  const used = Number(tx.airtime_hour_s) || 0, budget = Number(tx.budget_s) || 0;
+  const pctUsed = budget ? Math.min(100, Math.round((used / budget) * 100)) : 0;
+  return h('div', { class: 'card' }, h('h3', { text: 'Airtime, last hour' }),
+    h('div', { class: 'bar' }, h('span', { class: 'mono', text: used.toFixed(1) + ' / ' + budget + ' s' }),
+      h('i', { style: 'width:' + pctUsed + '%' }), h('span', { text: pctUsed + '%' })),
+    h('p', { class: 'hint', text: (tx.yielded || 0) + ' replies left to another bot, ' + (tx.capped || 0) + ' dropped at the cap, '
+      + (tx.quiet_waits || 0) + ' waited for quiet air (since the bot started).' }));
+}
 
+// ---------------------------------------------------------------- shell
+const BUILDERS = { about: tabAbout, node: tabNode, channels: tabChannels, status: tabStatus, commands: tabCommands, scope: tabScope, moderation: tabModeration, announce: tabAnnounce, notify: tabNotify, weather: tabWeather, send: tabSend, activity: tabActivity, usage: tabUsage, nodes: tabNodes, corescope: tabCoreScope, advanced: tabAdvanced };
+
+/* Sidebar on wide screens, a grouped menu on narrow ones (CSS shows one). */
 function renderTabs() {
-  const nav = $('#tabs');
-  nav.replaceChildren(...TABS.map(([id, label]) => h('button', { type: 'button', role: 'tab', id: 'tab-' + id, 'aria-selected': String(id === curTab), 'aria-controls': 'view', tabindex: id === curTab ? '0' : '-1',
-    text: label, onclick: () => go(id) })));
+  $('#tabs').replaceChildren(...NAV.map(([group, items]) => h('div', { class: 'side-group' },
+    h('h2', { class: 'side-head', id: 'nav-' + group.toLowerCase(), text: group }),
+    h('ul', { 'aria-labelledby': 'nav-' + group.toLowerCase() }, items.map(([id, label]) => h('li', {},
+      h('button', { type: 'button', id: 'tab-' + id, 'aria-current': id === curTab ? 'page' : null, text: label, onclick: () => go(id) })))))));
+  const sel = $('#navsel');
+  sel.replaceChildren(...NAV.map(([group, items]) => h('optgroup', { label: group },
+    items.map(([id, label]) => h('option', { value: id, text: label })))));
+  sel.value = curTab;
+  sel.onchange = () => go(sel.value);
 }
 nav_keys();
-function nav_keys() {
+function nav_keys() {   // up/down moves between sections in the sidebar
   document.addEventListener('keydown', (ev) => {
-    if (!ev.target.closest || !ev.target.closest('#tabs') || !['ArrowLeft', 'ArrowRight'].includes(ev.key)) return;
+    if (!ev.target.closest || !ev.target.closest('#tabs') || !['ArrowUp', 'ArrowDown'].includes(ev.key)) return;
+    ev.preventDefault();
     const i = TABS.findIndex(([id]) => id === curTab);
-    const j = (i + (ev.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length;
+    const j = (i + (ev.key === 'ArrowDown' ? 1 : TABS.length - 1)) % TABS.length;
     go(TABS[j][0]); $('#tab-' + TABS[j][0]).focus();
   });
 }
@@ -1853,7 +2421,6 @@ function draw() {
   if (!cfg) return;
   view = BUILDERS[curTab]();
   $('#view').setAttribute('aria-labelledby', 'tab-' + curTab);
-  $('#view').setAttribute('role', 'tabpanel');
   $('#view').replaceChildren(view.el);
   chrome();
 }
@@ -1881,6 +2448,7 @@ async function boot() {
     savedStr = JSON.stringify(cfg);
     await fetchRuntime();
     draw();
+    if (newCommands.length) toast('New built-in command' + (newCommands.length > 1 ? 's' : '') + ': ' + newCommands.join(', ') + '. It is on the Commands tab and is saved with your next change.');
     checkUpdates(false);
   } catch (e) {
     if (e.auth) return;

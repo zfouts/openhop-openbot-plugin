@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openhop-openbot-plugin"
-version = "1.9.0"
+version = "2.0.0"
 description = "Standalone MeshCore command bot for openHop Repeater: !path, !seen, !wx, region- and channel-scoped commands, with optional CoreScope map links"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -39,7 +39,7 @@ include = ["openhop_openbot*"]
 # serves the UI subtree named by the manifest's ui.entry from there.
 [tool.setuptools.data-files]
 "share/openhop/plugins/openhop.openbot" = ["openhop-plugin.json", "config.default.json"]
-"share/openhop/plugins/openhop.openbot/ui" = ["ui/index.html", "ui/app.js", "ui/styles.css"]
+"share/openhop/plugins/openhop.openbot/ui" = ["ui/index.html", "ui/app.js", "ui/styles.css", "ui/icon.png"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

@@ -5,6 +5,10 @@ too soon (2 s proved too short for follow-ups, so extras wait 5 s). Airtime
 is shared with everyone else on the mesh, so there is a hard per-minute cap
 on top of the gap, and a shallow queue: a reply that cannot go out within a
 minute is stale and is dropped, not delivered late.
+
+With an etiquette (mesh/etiquette.py), each job that is due is also checked
+just before it goes out: it may wait for quiet air, or be dropped because
+another bot answered or the hourly airtime budget is spent.
 """
 
 from __future__ import annotations
@@ -15,12 +19,14 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, Deque, Optional
+from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Tuple
+
+from .etiquette import SEND, Verdict
 
 logger = logging.getLogger("openbot.tx")
 
 EXTRA_GAP_S = 5.0
-MAX_DEPTH = 12
+MAX_DEPTH = 24
 MAX_AGE_S = 60.0
 
 
@@ -34,6 +40,19 @@ class TxJob:
     kind: str = "send"                     # reply, follow-up, nudge, announce, send
     not_before: float = 0.0                # monotonic
     queued_at: float = field(default_factory=time.monotonic)
+    yield_to: Optional[Tuple[int, str]] = None   # (channel idx, requester): stand down if answered
+    asked_at: Optional[float] = None       # monotonic; when the request was heard (default queued_at)
+    quiet_since: Optional[float] = None    # monotonic; first wait for quiet air
+    usage: Optional[Dict[str, Any]] = None  # usage row recorded once the job's fate is known
+    group: Optional[int] = None            # parts of one text share a group (engine/parts.py)
+    part: Optional[Tuple[int, int]] = None  # (n, N)
+    group_rest: Tuple[str, ...] = ()       # part 1 only: the later parts, for the airtime budget
+    data: Optional[bytes] = None           # channel data (GRP_DATA) instead of text
+    data_type: int = 0
+
+    def __post_init__(self) -> None:
+        if self.asked_at is None:
+            self.asked_at = self.queued_at
 
 
 Sender = Callable[[TxJob], Awaitable[bool]]
@@ -41,8 +60,10 @@ Sender = Callable[[TxJob], Awaitable[bool]]
 
 class TxQueue:
     def __init__(self, send: Sender, *, gap_s: float = 2.5, max_per_min: int = 8,
-                 on_result: Optional[Callable[[TxJob, bool, str], None]] = None):
+                 on_result: Optional[Callable[[TxJob, bool, str], None]] = None,
+                 etiquette: Any = None):
         self._send = send
+        self.etiquette = etiquette
         self.gap_s = gap_s
         self.max_per_min = max_per_min
         self.on_result = on_result
@@ -66,6 +87,19 @@ class TxQueue:
         self._wake.set()
         return True
 
+    def find(self, pred: Callable[[TxJob], bool]) -> List[TxJob]:
+        return [j for j in self._jobs if pred(j)]
+
+    def cancel(self, pred: Callable[[TxJob], bool], why: str = "cancelled") -> int:
+        """Drop every queued job ``pred`` matches, reporting each; how many."""
+        gone = self.find(pred)
+        for job in gone:
+            self._jobs.remove(job)
+        for job in gone:
+            self.dropped += 1
+            self._report(job, False, why)
+        return len(gone)
+
     def _report(self, job: TxJob, ok: bool, why: str) -> None:
         if self.on_result:
             with contextlib.suppress(Exception):
@@ -73,7 +107,8 @@ class TxQueue:
 
     def _next_ready(self, now: float) -> Optional[TxJob]:
         for job in list(self._jobs):
-            if now - job.queued_at > MAX_AGE_S:
+            # a later part of a long reply is due late on purpose
+            if now - max(job.queued_at, job.not_before) > MAX_AGE_S:
                 self._jobs.remove(job)
                 self.dropped += 1
                 self._report(job, False, "stale")
@@ -95,6 +130,13 @@ class TxQueue:
                     wait = 60 - (now - self._sent[0])
                 elif gap_left > 0:
                     wait = gap_left
+                elif (verdict := self._clear(job, now)).action == "wait":
+                    wait = verdict.wait_s
+                elif verdict.action == "drop":
+                    self._jobs.remove(job)
+                    self.dropped += 1
+                    self._report(job, False, verdict.reason)
+                    continue
                 else:
                     self._jobs.remove(job)
                     try:
@@ -113,6 +155,15 @@ class TxQueue:
             self._wake.clear()
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=max(0.05, min(wait, 5.0)))
+
+    def _clear(self, job: TxJob, now: float) -> Verdict:
+        if self.etiquette is None:
+            return SEND
+        try:
+            return self.etiquette.clear(job, now, time.time())
+        except Exception as exc:        # a bug here must never silence the bot
+            logger.error("etiquette check failed, sending anyway: %s", exc, exc_info=True)
+            return SEND
 
     def stop(self) -> None:
         self._stop.set()

@@ -260,3 +260,10 @@ def test_mpath_queues_one_lookup_per_request():
 def test_help_lists_mpath_only_with_corescope():
     assert "!mpath" not in make().handle(req("!help")).reply
     assert "!mpath" in make(FakeCS(ROWS)).handle(req("!help")).reply
+
+
+def test_report_uses_only_a_link_that_fits_one_part():
+    out = mpath.report(FakeCS(ROWS), Short(fail=True), "bob", PKT, part_bytes=55)
+    assert out == "@[bob] 3 routes to 2 observers, 1-2 hops"
+    out = mpath.report(FakeCS(ROWS), Short(), "bob", PKT, part_bytes=55)
+    assert out.endswith(" https://v.gd/Mp1")

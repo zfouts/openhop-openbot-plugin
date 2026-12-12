@@ -114,6 +114,17 @@ jobs:
               echo "Edge version: \`${version}\`. For a fixed version, use a \`v*\` release."
               echo
             fi
+            if [[ "${{ steps.release.outputs.kind }}" == "version" ]]; then
+              # This version's section of CHANGELOG.md, when it has one.
+              changes=$(awk -v v="## ${version}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md)
+              if [[ -n "${changes}" ]]; then
+                echo "## What's new in ${version}"
+                echo "${changes}"
+                echo
+                echo "---"
+                echo
+              fi
+            fi
             echo "**Wheel:** \`${name}\` (version ${version})"
             echo "**SHA-256:** \`${sha}\`"
             echo

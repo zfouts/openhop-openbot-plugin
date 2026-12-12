@@ -16,7 +16,7 @@ ADMIN = "ab" * 32
 
 def make_hub(tmp_path, events=("update", "ignored", "started", "problems"), **extra):
     cfg = {"channels": [{"idx": 1, "name": "#bot"}, {"idx": 2, "name": "#ops"}],
-           "limits": {"user_cooldown_s": 0, "tx_max_per_min": 100},
+           "limits": {"user_cooldown_s": 0, "tx_max_per_min": 100, "max_packet_bytes": 255},
            "notify": {"targets": [{"kind": "channel", "channel": "#ops", "region": "#tx-dfw"},
                                   {"kind": "dm", "pubkey": ADMIN, "name": "zach"}],
                       "events": {e: True for e in events}, "max_per_hour": 20},
@@ -74,7 +74,8 @@ async def test_a_banned_sender_is_reported_once_a_day(tmp_path):
 
 async def test_an_automatic_ban_then_ignored_commands_notify_once(tmp_path):
     h = make_hub(tmp_path, limits={"user_cooldown_s": 0, "tx_max_per_min": 100,
-                                   "user_max_requests": 1, "user_window_s": 600},
+                                   "user_max_requests": 1, "user_window_s": 600,
+                                   "max_packet_bytes": 255},
                  auto_ban={"enabled": True, "strikes": 1, "window_s": 600, "ban_h": 2})
     await deliver(h, "bob: !ping")
     await deliver(h, "bob: !path")                            # auto-ban: one notice

@@ -84,12 +84,14 @@ def _fits(text: str) -> bool:
     return len(text.encode("utf-8")) <= MAX_TEXT_BYTES
 
 
-def report(corescope, shortener, sender: str, packet_hash: str) -> str:
+def report(corescope, shortener, sender: str, packet_hash: str,
+           part_bytes: Optional[int] = None) -> str:
     """The follow-up frame: ``@[sender] <summary> <link>``.
 
     The link is the short one when a shortener is set and answers, else the
     full one. A link is all or nothing: one that does not fit beside the
-    summary is dropped whole, never cut."""
+    summary is dropped whole, never cut, and so is one longer than
+    ``part_bytes`` (it would be split across two parts, engine/parts.py)."""
     head = "@[%s]" % sender
     try:
         obs = corescope.observations(packet_hash)
@@ -108,6 +110,8 @@ def report(corescope, shortener, sender: str, packet_hash: str) -> str:
             log.warning("link shortening failed, trying the long link: %s", exc)
     links.append(long_url)
     for link in links:
+        if part_bytes is not None and len(link.encode()) > part_bytes:
+            continue
         out = "%s %s %s" % (head, text, link)
         if _fits(out):
             return out

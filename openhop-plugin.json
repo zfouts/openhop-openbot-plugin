@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "openhop.openbot",
   "name": "OpenBot",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "description": "Standalone MeshCore command bot: !path, !seen, !wx and your own commands, scoped by channel and region, with optional CoreScope map links and !mpath.",
   "runtime": {
     "type": "python",
@@ -35,6 +35,9 @@
           "name": "#bot"
         }
       ],
+      "join": [
+        "#openbot"
+      ],
       "regions": [],
       "scope": {
         "channels": [
@@ -53,9 +56,18 @@
         "user_cooldown_s": 5,
         "user_max_requests": 8,
         "user_window_s": 600,
-        "reply_in_request_region": true
+        "reply_in_request_region": true,
+        "quiet_s": 2,
+        "quiet_max_s": 15,
+        "yield_hop_s": 2,
+        "yield_jitter_s": 2,
+        "tx_airtime_s_per_hour": 36,
+        "max_packet_bytes": 99,
+        "max_parts": 4,
+        "part_gap_s": 10
       },
       "bans": [],
+      "admins": [],
       "auto_ban": {
         "enabled": false,
         "strikes": 5,
@@ -164,6 +176,17 @@
           "cooldown_s": 30
         },
         {
+          "id": "version",
+          "enabled": true,
+          "trigger": "!version",
+          "description": "The OpenBot version this bot runs",
+          "reply": "{version}",
+          "channels": [],
+          "regions": [],
+          "dm": null,
+          "cooldown_s": 30
+        },
+        {
           "id": "region",
           "enabled": true,
           "trigger": "!region",
@@ -184,6 +207,33 @@
           "regions": [],
           "dm": null,
           "cooldown_s": 30
+        },
+        {
+          "id": "channel",
+          "enabled": true,
+          "trigger": "!channel",
+          "aliases": [
+            "!channels"
+          ],
+          "description": "Hashtag channels heard nearby; add #name / del #name",
+          "reply": "{channels}",
+          "channels": [],
+          "regions": [],
+          "dm": null,
+          "cooldown_s": 10
+        },
+        {
+          "id": "openbots",
+          "enabled": true,
+          "trigger": "!openbots",
+          "description": "The OpenBots heard on #openbot",
+          "reply": "{openbots}",
+          "channels": [
+            "#openbot"
+          ],
+          "regions": [],
+          "dm": false,
+          "cooldown_s": 30
         }
       ],
       "announcements": [],
@@ -201,13 +251,23 @@
         "shortener_key": "",
         "mpath_wait_s": 30
       },
+      "discovery": {
+        "enabled": true,
+        "admins": [],
+        "names": [],
+        "corescope": true
+      },
+      "updates": {
+        "auto": false
+      },
       "notify": {
         "targets": [],
         "events": {
           "update": false,
           "ignored": false,
           "started": false,
-          "problems": false
+          "problems": false,
+          "channels": false
         },
         "max_per_hour": 6
       }

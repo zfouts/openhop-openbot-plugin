@@ -64,6 +64,17 @@ from openhop_core.companion.constants import (
     RESP_CODE_SELF_INFO,
 )
 
+# Signing and group data: in openhop_core's constants since its companion
+# grew them; spelled out so an older openhop_core still imports.
+CMD_SEND_CHANNEL_DATA = 62
+CMD_SIGN_START = 33
+CMD_SIGN_DATA = 34
+CMD_SIGN_FINISH = 35
+RESP_CODE_SENT = 6
+RESP_CODE_SIGN_START = 19
+RESP_CODE_SIGNATURE = 20
+SIGN_CHUNK = 128
+
 logger = logging.getLogger("openbot.companion")
 
 # Pushes carry no reply; they must never be handed to the command path.
@@ -185,6 +196,7 @@ class CompanionClient:
         self._command_lock = asyncio.Lock()
         self._msg_waiting = asyncio.Event()
         self._stop = asyncio.Event()
+        self._wake = asyncio.Event()       # stop or retarget: end a backoff wait early
         self._connected = asyncio.Event()
 
         self.self_info: Optional[SelfInfo] = None
@@ -193,6 +205,8 @@ class CompanionClient:
         self.on_message: Optional[Callable[[Message], Awaitable[None]]] = None
         self.on_advert: Optional[Callable[[Advert], Awaitable[None]]] = None
         self.on_raw_frame: Optional[Callable[[bytes, float, int], Awaitable[None]]] = None
+        # (channel idx, data type, payload, snr, path_len): group data heard on a channel
+        self.on_channel_data: Optional[Callable[..., Awaitable[None]]] = None
 
     # ----------------------------------------------------------------
     # Connection lifecycle
@@ -218,13 +232,31 @@ class CompanionClient:
                 attempt += 1
                 delay = min(2 ** min(attempt, 5), 30)
                 self._connected.clear()
-                logger.warning("Companion connection lost (%s); retry in %ss", exc, delay)
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(self._stop.wait(), timeout=delay)
+                if self._wake.is_set():
+                    logger.info("Companion: connecting to %s:%s", self.host, self.port)
+                else:
+                    logger.warning("Companion connection lost (%s); retry in %ss", exc, delay)
+                    with contextlib.suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(self._wake.wait(), timeout=delay)
+                self._wake.clear()
 
     async def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         await self._teardown()
+
+    def retarget(self, host: str, port: int) -> bool:
+        """Use another companion address from now on (the operator connected a
+        new companion, or rotated its key). Ends the current session, or the
+        backoff wait, so the next attempt goes to the new address at once.
+        False when the address is unchanged."""
+        if (host, int(port)) == (self.host, self.port):
+            return False
+        self.host, self.port = host, int(port)
+        self._wake.set()
+        if self._reader_task is not None and not self._reader_task.done():
+            self._reader_task.cancel()
+        return True
 
     async def _session(self) -> None:
         self._reader, self._writer = await asyncio.open_connection(self.host, self.port)
@@ -276,6 +308,8 @@ class CompanionClient:
                 await self.drain_messages()
 
                 if self._reader_task.done():
+                    if self._reader_task.cancelled():      # retarget
+                        raise ConnectionError("moving to %s:%s" % (self.host, self.port))
                     exc = self._reader_task.exception()
                     raise exc or ConnectionError("reader loop exited")
         finally:
@@ -437,6 +471,17 @@ class CompanionClient:
             code = frame[0]
             if code == RESP_CODE_NO_MORE_MESSAGES:
                 return
+            if code == RESP_CODE_CHANNEL_DATA_RECV:
+                # code snr 0 0 chan path_len type(2) len payload
+                if len(frame) >= 9 and self.on_channel_data:
+                    n = frame[8]
+                    try:
+                        await self.on_channel_data(
+                            frame[4], struct.unpack("<H", frame[6:8])[0], bytes(frame[9:9 + n]),
+                            struct.unpack("b", frame[1:2])[0] / 4.0, frame[5])
+                    except Exception as exc:
+                        logger.error("on_channel_data failed: %s", exc, exc_info=True)
+                continue
 
             message = self._parse_message(frame)
             if message is not None and self.on_message:
@@ -714,6 +759,43 @@ class CompanionClient:
                     with contextlib.suppress(Exception):
                         await self._set_flood_scope_locked(None)
         return bool(frame) and frame[0] != 0x01  # RESP_CODE_ERR
+
+    async def send_channel_data(self, idx: int, data_type: int, payload: bytes) -> bool:
+        """Group binary data on channel ``idx`` (MeshCore GRP_DATA), as a flood
+        with the companion's default scope. Chat apps don't show it."""
+        frame_out = (bytes([CMD_SEND_CHANNEL_DATA, idx, 0xFF]) + struct.pack("<H", data_type)
+                     + bytes(payload))
+        async with self._command_lock:
+            try:
+                frame = await self._command(frame_out, expected={RESP_CODE_OK, RESP_CODE_SENT,
+                                                                 0x01})
+            except asyncio.TimeoutError:
+                logger.warning("channel data send timed out")
+                return False
+        return bool(frame) and frame[0] in (RESP_CODE_OK, RESP_CODE_SENT)
+
+    async def sign(self, data: bytes) -> Optional[bytes]:
+        """An Ed25519 signature over ``data`` by this companion's own key (the
+        private key stays in the companion). None when it can't sign."""
+        async with self._command_lock:
+            try:
+                frame = await self._command(bytes([CMD_SIGN_START]),
+                                            expected={RESP_CODE_SIGN_START, 0x01})
+                if not frame or frame[0] != RESP_CODE_SIGN_START:
+                    return None
+                for i in range(0, len(data), SIGN_CHUNK):
+                    frame = await self._command(bytes([CMD_SIGN_DATA]) + data[i:i + SIGN_CHUNK],
+                                                expected={RESP_CODE_OK, 0x01})
+                    if not frame or frame[0] != RESP_CODE_OK:
+                        return None
+                frame = await self._command(bytes([CMD_SIGN_FINISH]),
+                                            expected={RESP_CODE_SIGNATURE, 0x01})
+            except asyncio.TimeoutError:
+                logger.warning("signing timed out")
+                return None
+        if not frame or frame[0] != RESP_CODE_SIGNATURE or len(frame) < 65:
+            return None
+        return bytes(frame[1:65])
 
     async def send_text_message(self, pubkey_prefix: bytes, text: str) -> bool:
         """Send a direct message to a contact by its 6-byte pubkey prefix.

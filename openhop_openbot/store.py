@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes (
@@ -137,6 +137,65 @@ CREATE TABLE IF NOT EXISTS region_heard (
     packets INTEGER NOT NULL DEFAULT 0,
     last    REAL NOT NULL,        -- when the latest one was heard
     PRIMARY KEY (day, region)
+);
+
+-- Channel discovery (mesh/discovery.py). Hashtag channels confirmed by
+-- decrypting a packet heard; never any message text.
+CREATE TABLE IF NOT EXISTS chan_found (
+    name        TEXT PRIMARY KEY, -- '#name', as it decrypts
+    source      TEXT NOT NULL,    -- builtin, operator, corescope, chat, onair
+    added_by    TEXT NOT NULL DEFAULT '',
+    first_heard REAL NOT NULL,
+    last_heard  REAL NOT NULL,
+    hidden      INTEGER NOT NULL DEFAULT 0,
+    notified    INTEGER NOT NULL DEFAULT 0
+);
+-- Packets heard per hour and channel: '#name', 'slot:<name>' or '?xx' (hash byte).
+CREATE TABLE IF NOT EXISTS chan_heard (
+    hour    INTEGER NOT NULL,
+    name    TEXT NOT NULL,
+    packets INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (hour, name)
+);
+-- Payloads on channels not known yet, to test candidate names against.
+CREATE TABLE IF NOT EXISTS chan_samples (
+    id      INTEGER PRIMARY KEY,
+    hash    INTEGER NOT NULL,
+    payload BLOB NOT NULL,
+    ts      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chan_samples_hash ON chan_samples (hash);
+-- Other OpenBots, from their signed status on #openbot (engine/peers.py).
+DROP TABLE IF EXISTS openbot_peers;
+CREATE TABLE IF NOT EXISTS openbot_bots (
+    pubkey     TEXT PRIMARY KEY,  -- verified: the status was signed by this key
+    name       TEXT NOT NULL,     -- from its advert, when heard
+    version    TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen  REAL NOT NULL,
+    status_ts  REAL NOT NULL,     -- the time inside the status
+    hops       INTEGER,
+    uptime_s   INTEGER NOT NULL,
+    active     INTEGER NOT NULL,
+    airtime_s  REAL NOT NULL,
+    budget_s   INTEGER NOT NULL,
+    replies    INTEGER NOT NULL,
+    dropped    INTEGER NOT NULL
+);
+-- Small facts the bot keeps across restarts.
+CREATE TABLE IF NOT EXISTS kv (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+-- Names hidden that the radio never confirmed (CoreScope's list).
+CREATE TABLE IF NOT EXISTS chan_hidden (
+    name TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS chan_names (
+    name     TEXT PRIMARY KEY,
+    source   TEXT NOT NULL,
+    added_by TEXT NOT NULL DEFAULT '',
+    ts       REAL NOT NULL
 );
 """
 
@@ -286,6 +345,43 @@ class Store:
             "SELECT * FROM nodes ORDER BY last_heard DESC LIMIT ?", (limit,)
         )
         return [_row(r) for r in rows]
+
+    # sort key -> column; NULLs (never heard of) always last
+    NODE_SORTS = {"name": "lower(name)", "type": "type", "last": "last_heard",
+                  "first": "first_heard", "hops": "last_hops", "snr": "last_snr",
+                  "adverts": "adverts"}
+
+    def search_nodes(self, q: str = "", type: str = "", sort: str = "last", offset: int = 0,
+                     limit: int = 100, desc: Optional[bool] = None) -> Dict[str, Any]:
+        """Every node known, filtered by name or key (``q``) and ``type``, a page
+        at a time: ``{nodes, total, offset, limit, types}`` (types: counts per
+        type for the search, before the type filter)."""
+        limit = max(1, min(int(limit or 100), 200))
+        offset = max(0, int(offset or 0))
+        where, args = [], []
+        q = str(q or "").strip().lower()
+        if q:
+            esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where.append("(lower(name) LIKE ? ESCAPE '\\' OR pubkey LIKE ? ESCAPE '\\')")
+            args += ["%" + esc + "%", esc + "%"]
+        base = (" WHERE " + " AND ".join(where)) if where else ""
+        types = {r["type"]: r["n"] for r in self._q(
+            "SELECT type, count(*) AS n FROM nodes%s GROUP BY type" % base, args)}
+        if type:
+            where.append("type = ?")
+            args.append(str(type))
+        cond = (" WHERE " + " AND ".join(where)) if where else ""
+        if sort not in self.NODE_SORTS:
+            sort, desc = "last", True
+        if desc is None:                # newest and most first by default, names A-Z
+            desc = sort in ("last", "adverts")
+        col = self.NODE_SORTS[sort]
+        order = "%s IS NULL, %s %s, lower(name), pubkey" % (col, col, "DESC" if desc else "ASC")
+        total = self._q("SELECT count(*) AS n FROM nodes" + cond, args)[0]["n"]
+        rows = self._q("SELECT * FROM nodes%s ORDER BY %s LIMIT ? OFFSET ?" % (cond, order),
+                       args + [limit, offset])
+        return {"nodes": [_row(r) for r in rows], "total": total, "offset": offset,
+                "limit": limit, "types": types}
 
     def counts(self) -> Dict[str, int]:
         r = self._q(
@@ -585,6 +681,131 @@ class Store:
                       max(last) AS last
                FROM region_heard GROUP BY region""", (int(since // 86400),))
         return {r["region"]: {"packets": r["packets"], "last": r["last"]} for r in rows}
+
+    # ------------------------------------------------------- discovery ----
+
+    def chan_found_rows(self) -> List[Dict[str, Any]]:
+        return [_row(r) for r in self._q("SELECT * FROM chan_found")]
+
+    def chan_found_add(self, name: str, source: str, added_by: str, ts: float) -> None:
+        self._x("""INSERT INTO chan_found (name, source, added_by, first_heard, last_heard)
+                   VALUES (?,?,?,?,?) ON CONFLICT (name) DO NOTHING""",
+                (name, source, added_by or "", ts, ts))
+
+    def chan_found_set(self, name: str, **fields: Any) -> bool:
+        cols = [k for k in fields if k in ("last_heard", "hidden", "notified")]
+        if not cols:
+            return False
+        return self._x("UPDATE chan_found SET %s WHERE name = ?"
+                       % ", ".join("%s = ?" % c for c in cols),
+                       [fields[c] for c in cols] + [name]) > 0
+
+    def chan_count(self, name: str, ts: float, n: int = 1) -> None:
+        self._x("""INSERT INTO chan_heard (hour, name, packets) VALUES (?,?,?)
+                   ON CONFLICT (hour, name) DO UPDATE SET packets = packets + excluded.packets""",
+                (int(ts // 3600), name, n))
+
+    def chan_counts(self, now: float) -> Dict[str, Tuple[int, int]]:
+        """name -> (packets in the last 24 h, in the last 7 days)."""
+        hour = int(now // 3600)
+        rows = self._q("""SELECT name,
+                                 sum(CASE WHEN hour > ? THEN packets ELSE 0 END) AS day,
+                                 sum(packets) AS week
+                          FROM chan_heard WHERE hour > ? AND hour <= ? GROUP BY name""",
+                       (hour - 24, hour - 7 * 24, hour))
+        return {r["name"]: (int(r["day"]), int(r["week"])) for r in rows}
+
+    def chan_sample_add(self, hash_byte: int, payload: bytes, ts: float, per_hash: int,
+                        total: int) -> None:
+        with self._lock:
+            self._x("INSERT INTO chan_samples (hash, payload, ts) VALUES (?,?,?)",
+                    (hash_byte, bytes(payload), ts))
+            self._x("""DELETE FROM chan_samples WHERE hash = ? AND id NOT IN
+                       (SELECT id FROM chan_samples WHERE hash = ? ORDER BY id DESC LIMIT ?)""",
+                    (hash_byte, hash_byte, per_hash))
+            self._x("""DELETE FROM chan_samples WHERE id NOT IN
+                       (SELECT id FROM chan_samples ORDER BY id DESC LIMIT ?)""", (total,))
+
+    def chan_samples(self, hash_byte: int) -> List[Tuple[int, bytes, float]]:
+        return [(r["id"], bytes(r["payload"]), r["ts"]) for r in
+                self._q("SELECT id, payload, ts FROM chan_samples WHERE hash = ? ORDER BY id",
+                        (hash_byte,))]
+
+    def chan_samples_drop(self, ids: Iterable[int]) -> None:
+        for i in ids:
+            self._x("DELETE FROM chan_samples WHERE id = ?", (i,))
+
+    def chan_sample_count(self) -> int:
+        return int(self._q("SELECT count(*) AS n FROM chan_samples")[0]["n"])
+
+    def kv_get(self, key: str) -> Optional[str]:
+        rows = self._q("SELECT value FROM kv WHERE key = ?", (key,))
+        return rows[0]["value"] if rows else None
+
+    def kv_set(self, key: str, value: str) -> None:
+        self._x("INSERT INTO kv (key, value) VALUES (?,?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
+
+    def node_name(self, pubkey: str) -> Optional[str]:
+        rows = self._q("SELECT name FROM nodes WHERE pubkey = ?", (str(pubkey).lower(),))
+        return (rows[0]["name"] or None) if rows else None
+
+    def bot_seen(self, st: Dict[str, Any], name: str, hops: Optional[int], now: float,
+                 cap: int) -> None:
+        with self._lock:
+            self._x("""INSERT INTO openbot_bots (pubkey, name, version, first_seen, last_seen,
+                       status_ts, hops, uptime_s, active, airtime_s, budget_s, replies, dropped)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT (pubkey) DO UPDATE SET name = excluded.name,
+                       version = excluded.version, last_seen = excluded.last_seen,
+                       status_ts = excluded.status_ts, hops = excluded.hops,
+                       uptime_s = excluded.uptime_s, active = excluded.active,
+                       airtime_s = excluded.airtime_s, budget_s = excluded.budget_s,
+                       replies = excluded.replies, dropped = excluded.dropped
+                       WHERE excluded.status_ts >= openbot_bots.status_ts""",
+                    (st["pubkey"], name, st["version"], now, now, st["ts"], hops,
+                     st["uptime_s"], int(st["active"]), st["airtime_s"], st["budget_s"],
+                     st["replies"], st["dropped"]))
+            self._x("""DELETE FROM openbot_bots WHERE pubkey NOT IN
+                       (SELECT pubkey FROM openbot_bots ORDER BY last_seen DESC LIMIT ?)""",
+                    (cap,))
+
+    def bot_rows(self) -> List[Dict[str, Any]]:
+        out = []
+        for r in self._q("SELECT * FROM openbot_bots ORDER BY last_seen DESC"):
+            d = _row(r)
+            d["active"] = bool(d["active"])
+            out.append(d)
+        return out
+
+    def chan_hidden_rows(self) -> List[str]:
+        return [r["name"] for r in self._q("SELECT name FROM chan_hidden")]
+
+    def chan_hidden_set(self, name: str, hidden: bool) -> None:
+        if hidden:
+            self._x("INSERT OR IGNORE INTO chan_hidden (name) VALUES (?)", (name,))
+        else:
+            self._x("DELETE FROM chan_hidden WHERE name = ?", (name,))
+
+    def chan_name_put(self, name: str, source: str, added_by: str, ts: float) -> None:
+        self._x("""INSERT INTO chan_names (name, source, added_by, ts) VALUES (?,?,?,?)
+                   ON CONFLICT (name) DO UPDATE SET ts = max(ts, excluded.ts)""",
+                (name, source, added_by or "", ts))
+
+    def chan_name_rows(self) -> List[Dict[str, Any]]:
+        return [_row(r) for r in self._q("SELECT * FROM chan_names ORDER BY ts")]
+
+    def chan_name_drop(self, name: str) -> None:
+        self._x("DELETE FROM chan_names WHERE name = ?", (name,))
+
+    def chan_prune(self, now: float, sample_keep_s: float, name_keep_s: float,
+                   expiring: Iterable[str]) -> None:
+        self._x("DELETE FROM chan_samples WHERE ts < ?", (now - sample_keep_s,))
+        srcs = list(expiring)
+        if srcs:
+            self._x("DELETE FROM chan_names WHERE ts < ? AND source IN (%s)"
+                    % ",".join("?" * len(srcs)), [now - name_keep_s] + srcs)
+        self._x("DELETE FROM chan_heard WHERE hour < ?", (int((now - REGION_RETENTION_S) // 3600),))
 
     # ---------------------------------------------------------- retention --
 

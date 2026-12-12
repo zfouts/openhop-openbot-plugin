@@ -97,7 +97,7 @@ def test_both_are_documented_builtins():
 
 @pytest.fixture
 def hub(tmp_path):
-    cfg = {"limits": {"user_cooldown_s": 0},
+    cfg = {"limits": {"user_cooldown_s": 0, "max_packet_bytes": 255},
            "nudges": [{"channel": "#bot", "per_sender": 5, "per_channel": 5}]}
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     h = Hub(tmp_path / "config.json", tmp_path)

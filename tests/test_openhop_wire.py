@@ -118,3 +118,25 @@ async def test_send_self_advert_goes_on_air(companion, flood, route):
     hdr = decode_frame_header(sent[-1])
     assert hdr["payload_type"] == 4                     # ADVERT
     assert hdr["route"] == route                        # 1 = FLOOD, 2 = DIRECT (zero-hop)
+
+
+async def test_the_companion_signs_with_the_bots_key(companion):
+    from openhop_core.protocol import Identity
+    client, _, bridge = companion
+    data = b"openbot status" * 20
+    sig = await client.sign(data)
+    assert sig is not None and len(sig) == 64
+    assert Identity(bridge.get_public_key()).verify(data, sig)
+
+
+async def test_channel_data_goes_out_as_group_data(companion):
+    client, sent, _ = companion
+    assert await client.set_channel(4, "#openbot", hashtag_secret("#openbot"))
+    n = len(sent)
+    assert await client.send_channel_data(4, 0x4F42, b"\x01\x01" + b"x" * 100)
+    for _ in range(50):
+        if len(sent) > n:
+            break
+        await asyncio.sleep(0.02)
+    hdr = decode_frame_header(sent[-1])
+    assert hdr["payload_type"] == 6             # PAYLOAD_TYPE_GRP_DATA

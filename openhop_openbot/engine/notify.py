@@ -24,7 +24,7 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple
 
 from .templates import clamp_bytes
 
-EVENTS = ("update", "ignored", "started", "problems")
+EVENTS = ("update", "ignored", "started", "problems", "channels")
 MAX_PER_HOUR = 6
 MAX_PER_HOUR_RANGE = (1, 60)
 KEYS_MAX = 1000

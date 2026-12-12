@@ -261,7 +261,7 @@ def test_traffic_share_is_none_without_known_scopes():
 @pytest.fixture
 def hub(tmp_path):
     cfg = {"regions": ["#tx-dfw"],
-           "limits": {"user_cooldown_s": 0},
+           "limits": {"user_cooldown_s": 0, "max_packet_bytes": 255},
            "nudges": [{"channel": "#bot", "per_sender": 1, "per_channel": 2, "window_h": 1,
                        "region": "#tx-dfw"}]}
     (tmp_path / "config.json").write_text(json.dumps(cfg))

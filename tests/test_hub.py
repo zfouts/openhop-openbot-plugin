@@ -34,7 +34,7 @@ class FakeClient:
 @pytest.fixture
 def hub(tmp_path):
     cfg = {"regions": ["#tx-dfw"], "node": {"latitude": 32.8, "longitude": -97.2},
-           "limits": {"user_cooldown_s": 0}}
+           "limits": {"user_cooldown_s": 0, "quiet_s": 0}}
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     h = Hub(tmp_path / "config.json", tmp_path)
     h.client = FakeClient()
@@ -109,7 +109,8 @@ async def test_txqueue_paces_and_sends(hub, monkeypatch):
         return "first part"
 
     monkeypatch.setitem(BUILTINS, "two_parts", two_parts)
-    hub.engine.cfg["commands"].append({"id": "two", "trigger": "!two", "reply": "{two_parts}"})
+    hub.engine.cfg["commands"].append({"id": "two", "trigger": "!two", "reply": "{two_parts}",
+                                      "yield": False})
     hub.tx.gap_s = 0.05
     await deliver(hub, "bob: !two")
     assert len(hub.tx._jobs) == 2                          # reply + extra
@@ -143,7 +144,7 @@ def test_manifest_matches_defaults_and_ships_ui():
     assert tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"] == __version__
     assert (root / manifest["ui"]["entry"]).is_file()
     pyproject = (root / "pyproject.toml").read_text()
-    for f in ("ui/index.html", "ui/app.js", "ui/styles.css"):
+    for f in ("ui/index.html", "ui/app.js", "ui/styles.css", "ui/icon.png"):
         assert (root / f).is_file() and f in pyproject
 
 
@@ -432,3 +433,26 @@ async def test_follow_ups_are_capped(hub, monkeypatch):
     assert "follow-up dropped" in hub.activity[-1]["detail"]
     hub.stop()
     await asyncio.gather(*list(hub._follow_ups))
+
+
+@pytest.mark.parametrize("token,want", [
+    ("openbot", 5),          # the private channel, not the hashtag one
+    ("#openbot", 4),
+    ("OpenBot", 5),          # case doesn't matter, the '#' does
+    ("bot", 1),              # loose match, only one slot fits
+    ("#Bot", 1),
+    ("4", 4),
+    ("nope", None),
+])
+def test_resolve_channel_never_mixes_up_hashtag_and_private(hub, token, want):
+    hub.slots = {1: {"name": "#bot", "ok": True}, 4: {"name": "#openbot", "ok": True},
+                 5: {"name": "openbot", "ok": True}}
+    assert hub.resolve_channel(token) == want
+
+
+def test_resolve_channel_refuses_to_guess(hub):
+    # '#Ops' and '#ops' are different channels (the key depends on case)
+    hub.slots = {4: {"name": "#Ops", "ok": True}, 5: {"name": "#ops", "ok": True}}
+    assert hub.resolve_channel("#ops") == 5            # exact wins
+    assert hub.resolve_channel("#OPS") is None          # two fit: no guess
+    assert hub.resolve_channel("ops") is None

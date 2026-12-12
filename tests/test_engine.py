@@ -294,3 +294,18 @@ def test_about_drops_uptime_then_help_then_link_to_fit(monkeypatch):
     monkeypatch.setattr(builtins, "__version__", "1.2.1+edge." + "9" * 80)
     out = BUILTINS["about"](ctx, None)
     assert len(out.encode()) <= 160 and "github.com" not in out
+
+
+@pytest.mark.parametrize("listed,channel,ok", [
+    ("#openbot", "#openbot", True),
+    ("#openbot", "openbot", False),      # a private channel with the same name
+    ("#OpenBot", "#openbot", True),       # case still doesn't matter
+    ("bot", "#bot", True),                # no '#' listed: either one
+    ("bot", "bot", True),
+])
+def test_command_channels_respect_the_hash(listed, channel, ok):
+    from openhop_openbot.engine.bot import channel_matches
+    assert channel_matches(listed, channel) is ok
+    eng, _ = make()
+    cmd = {"id": "x", "trigger": "!x", "reply": "x", "channels": [listed]}
+    assert eng.scope_check(cmd, req("!x", channel=channel))[0] is ok

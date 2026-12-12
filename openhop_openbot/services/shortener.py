@@ -100,7 +100,8 @@ class Shortener:
             self._key = (key or "").strip()
             self._api = base + "/create.php?format=simple" + (
                 "&key=" + quote(self._key, safe="") if self._key else "") + "&url="
-            self._short_re = re.compile("^" + re.escape(base) + r"/[A-Za-z0-9_-]+$")
+            # <base>/<code> or <base>/<segment>/<code> (some answer /s/<code>)
+            self._short_re = re.compile("^" + re.escape(base) + r"(?:/[A-Za-z0-9_-]+){1,2}$")
             self.label = urlsplit(base).netloc
         elif service in SERVICES:
             self._api, self._short_re = SERVICES[service]

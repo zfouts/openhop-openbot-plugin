@@ -18,27 +18,45 @@ On **Plugins**, choose **Install** and upload the wheel. Creating the
 environment takes a minute or two on a Raspberry Pi. **OpenBot** then
 appears as `DISABLED`. Leave it off for now.
 
-## Step 2. Generate the bot's identity
+## Step 2. Give the bot a companion
 
-The bot is a real mesh node with its own keypair.
+The bot is a real mesh node with its own keypair: an openHop companion.
+
+Press **Enable**, open the plugin's page, and on **Status** press **Connect**
+in the **Bot companion** card. It creates a companion named `OpenBot` with a
+new key, on a free port from 5001 up, reachable only from the repeater
+(`127.0.0.1`), and points the bot at it. openHop starts it at once: no
+`config.yaml` edit, no restart. Set **Node name** (step 3) to the name you
+want on air.
+
+The same card has:
+
+- **Turn off / Turn on**: off stops everything going out at once, replies
+  already queued included, but the bot keeps listening and counting.
+- **Rotate key**: a new identity for the bot. It creates a companion with a
+  new key on a new port, moves the bot to it, and once the bot has connected
+  removes the old one. The mesh sees a new node: DMs to the old key stop
+  working, and anyone who saved the bot as a contact must add it again.
+- **Remove**: turns the bot off and deletes its companion. The key is gone.
+
+openHop keeps a removed companion's port until it restarts, so the page never
+reuses one before then. If a removal fails it stays on the card, with
+**Retry**, until it succeeds or the companion is gone.
+
+These buttons use your openHop sign-in. They manage the companion on the
+port the bot is set to; one on another host is left alone.
+
+### Doing it by hand
+
+To use a key you already have, or a companion on another machine, generate a
+key:
 
 ```bash
 /var/lib/openhop_repeater/plugins/openhop.openbot/current/venv/bin/openhop-openbot keygen
 ```
 
-In Docker:
-
-```bash
-docker exec openhop-repeater \
-  /var/lib/openhop_repeater/plugins/openhop.openbot/current/venv/bin/openhop-openbot keygen
-```
-
-Save the `identity_key` line. It is the private key. Lose it and the bot comes
-back as a new node.
-
-## Step 3. Add the companion to the repeater
-
-In the repeater's `config.yaml`:
+(in Docker, prefix `docker exec openhop-repeater`), add it to the repeater's
+`config.yaml`, and restart the repeater:
 
 ```yaml
 identities:
@@ -52,23 +70,24 @@ identities:
         tcp_timeout: 0
 ```
 
-Pick a name that is yours (`alice-bot`), not a generic one. This is the name
-the radio starts with. Once the bot is running, `node.name` in the plugin page
-(step 4) takes over and renames it. Restart the repeater and look for
-`Loaded companion 'YOUR-NODE-NAME': hash=0x.., port=5001, bind=127.0.0.1`.
+Then set the companion host and port on the **Node** tab. The bot follows
+a changed host or port within seconds, without a restart. Keep the
+`identity_key`: it is the private key, and without it the bot comes back as a
+new node.
 
-## Step 4. Configure in the plugin page
+## Step 3. Configure in the plugin page
 
 Open the plugin's page on the Plugins screen. Set:
 
 | Setting | Notes |
 |---|---|
-| Companion host/port | `127.0.0.1` and `5001`, matching step 3. |
+| Companion host/port | Set by **Connect** (step 2), or by hand. |
 | Node name | Renames the radio. If set and different from the companion's current name, the bot renames the companion when it connects and whenever you change it. openHop saves the new name into the companion's `node_name` in `config.yaml`, so it survives restarts. Empty leaves the radio's name alone. Max 31 bytes (UTF-8); a longer name is reported as a config problem and not applied. Other nodes see it after the next advert (see [Advertising](#advertising)). |
 | Latitude, longitude | Position is used for `!path` distances. If left empty, the bot uses a position advertised on the companion. `!wx` does not use it: users ask for a place (`!wx 76131`, `!wx Karlsruhe`). |
 | Timezone, units | `America/Chicago` and `imperial` by default. `metric` gives km. |
 | Path hash bytes | `2` by default. Applied to the radio on every connect. |
 | Channels | Slots the bot joins. `#name` channels need no secret; others need `secret` in hex. |
+| Also join | Hashtag channels joined in any free slot, `#openbot` by default (where OpenBot operators meet). Never overwrites a slot; empty the list to stay out. |
 
 Changes are saved to `config.json` and picked up within about 2 seconds. No
 restart.
@@ -76,9 +95,9 @@ restart.
 Every key is in [CONTRACT.md](CONTRACT.md) and the shipped
 `config.default.json`.
 
-## Step 5. Enable and check the log
+## Step 4. Check the log
 
-Press **Enable**, open **Logs**. Within seconds:
+Open **Logs**. Within seconds of connecting:
 
 ```
 device clock sync -> ok
@@ -96,7 +115,7 @@ On every connect the bot:
   never set;
 - reads the companion's contacts to learn names.
 
-## Step 6. Try it
+## Step 5. Try it
 
 In the plugin page, use the test box (it sends a `test` action, see
 [CONTRACT.md](CONTRACT.md#the-_cmd-mailbox)). It runs the real engine and never
@@ -208,8 +227,10 @@ configured (see [CoreScope map links](#corescope-map-links-optional)) the
 reply ends with a short link to that route on CoreScope's map. Without it,
 the reply is the hop count and hashes only.
 
-The reply always fits one frame. A long chain keeps its first and last hops
-and drops hashes from the middle, marked with `…`, so the link still fits.
+A long reply goes out as numbered parts (up to `limits.max_parts`), so every
+hop fits in most cases. When even that is too short, the chain keeps its
+first and last hops and drops hashes from the middle, marked with `…`. A link
+is used only when it fits whole in one part; it is never split.
 
 For hop names and distance instead, use the `{pathnames}` template token in
 a command of your own:
@@ -221,7 +242,8 @@ a command of your own:
 There, `~14.2mi` is the estimated distance (`>` instead of `~` when only part
 of the chain could be measured). A hop that cannot be named is shown as its
 hash; a trailing `?` means the hash matches more than one node. Long names are
-shortened to 10 and then 6 characters, then bare hashes, to stay in one frame.
+shortened to 10 and then 6 characters, then bare hashes, to fit the reply's
+parts.
 It resolves against this node's roster (plus CoreScope's nodes, when
 configured), and distances need positions: set `node.latitude`/`longitude`
 (or advertise a position on the companion).
@@ -266,7 +288,8 @@ OpenBot 1.3.0: MeshCore command bot for openHop Repeater. Up 3d04h. !help for co
 ```
 
 It names your help command's trigger, or leaves that part out when no
-enabled command uses `{help}`.
+enabled command uses `{help}`. `!version` answers with just the version
+(`openbot 2.0.0`).
 
 ## `!region`
 
@@ -299,7 +322,9 @@ newest one's); by DM it finds you by your key.
 
 New installs have `!about`, `!region` and `!me`. If your saved commands came
 from an older version, the Commands tab shows an **Add** button for whichever
-are missing; click it, then save.
+are missing; click it, then save. Built-in commands newer than 1.9.0
+(`!version`, `!channel`) are added to an older config by themselves, once; one
+you delete stays deleted.
 
 ## Usage
 
@@ -349,25 +374,57 @@ connected to the companion.
 
 ## Airtime limits
 
+The air is shared, so the bot is careful about when and how much it sends. All
+of these are on the **Advanced** tab (Limits).
+
 | Setting | Default | Effect |
 |---|---|---|
 | `limits.tx_gap_s` | 2.5 | Minimum seconds between transmissions. |
 | `limits.tx_max_per_min` | 8 | Cap per minute. The rest wait. |
+| `limits.tx_airtime_s_per_hour` | 36 | Airtime budget per hour (36 s = 1% duty cycle), kept across restarts. A frame that would go over is dropped, not sent late. |
+| `limits.quiet_s` | 2 | Wait until nothing has been heard for this long. |
+| `limits.quiet_max_s` | 15 | ...but never longer than this, so a busy mesh can't silence the bot. |
+| `limits.yield_hop_s`, `yield_jitter_s` | 2, 2 | How long a yielding reply waits per hop, plus a random extra. |
+| `limits.max_packet_bytes` | 99 | Largest packet. Longer text goes out as numbered parts. |
+| `limits.max_parts` | 4 | Most parts per message; past that it is cut and ends with `…`. |
+| `limits.part_gap_s` | 10 | Gap between parts (quiet air comes on top). |
 
-Per-sender limits are in [their own section](#per-sender-limits).
+**Yielding.** Commands whose answer is the same from any bot (`!wx`, `!help`,
+your own commands; not `!path`, `!ping` and the others that depend on this
+bot) wait a little per hop, and stand down when another node answers the
+requester (`@[name]`) first, so the nearest bot answers. Each command has a
+**Yield to other bots** setting on the Commands tab.
+
+**Long replies.** A reply longer than one packet goes out as `@[bob] 1/3 ...`,
+`2/3 ...`, all parts or none. Anyone who missed one can send `2/3` (or `2 of 3`)
+within 10 minutes to get that part again.
+
+**Busy neighbours.** When OpenBots nearby report (on #openbot) that they used
+more than half their budget, this bot waits up to twice as long for quiet air.
+
+Per-sender limits are in [their own section](#per-sender-limits). The full
+rules are in CONTRACT.md (Sending).
 
 The Usage tab's **What the bot sent** shows how much airtime the bot actually
 uses, so you can tell whether these are set right. Airtime is estimated from
 each message's size and the radio settings the companion reports (shown on
-the Status tab), plus `node.preamble_symbols` (Advanced tab, default 16),
+the Status tab), plus `node.preamble_symbols` (Node tab, default 16),
 which the companion does not report and which only affects the estimate. It
 counts the bot's own transmission: every repeater that forwards a flood sends
 it again.
 
 Everything the bot sends (replies, unscoped replies, announcements, manual
-sends) goes through one queue. It holds at most 12 messages; beyond that they are dropped. Extra
-messages from one reply are spaced 5 s apart. Text is clamped to 160 bytes, cut
-on a character boundary, never mid-character.
+sends, notifications) goes through one queue of at most 24 messages; beyond
+that they are dropped.
+
+## Admins
+
+On the **Moderation** tab, add yourself (pick from the companion's contacts,
+or type a name and key). Admins skip the cooldowns, the per-sender cap and
+automatic bans; the airtime budget still applies. In a DM an admin is known by
+key. On a channel only the name is sent (MeshCore channel messages carry no
+key), so anyone using an admin's name skips the limits there too, but gains
+nothing else. Admins can hide a discovered channel by DM (`!channel del`).
 
 ## Per-sender limits
 
@@ -437,6 +494,31 @@ The bot sends nothing when it bans someone. The ban shows on the Moderation
 tab, with a **Lift** button, and as a `ban` entry in the activity list. It
 ends on its own. Automatic bans are kept in `openbot.db`, so they survive
 restarts.
+
+## Channel discovery (`!channel`)
+
+The bot finds the hashtag channels active nearby by trying names against
+traffic it hears on channels it hasn't joined; a name is listed once its key
+decrypts a packet. No message text is kept. Names come from common ones,
+your regions, CoreScope's channel list, `#tags` people mention, and
+`!channel add #name`.
+
+- `!channel`: the 5 busiest, from CoreScope's last 24 hours, `*` for heard
+  here.
+- `!channel add #name`: anyone can suggest one.
+- `!channel del #name`: admins, by DM.
+
+The **Channels** tab lists them all, with Hide/Show and a box to try a name.
+The `channels` notification tells you when a new one is found.
+
+## OpenBots on #openbot
+
+The bot joins `#openbot` in a free channel slot (never one in use; the
+**Also join** list on Scope & Regions). There, OpenBots share a signed status
+(version, uptime, airtime, load) at start and every 6 hours, as channel data
+that chat apps don't show. The **Channels** tab lists the others, `!openbots`
+on #openbot answers with them, and you get an `update` notification when a
+neighbour runs a newer version. Empty the Also join list to stay out.
 
 ## Unscoped traffic
 
@@ -574,7 +656,7 @@ v.gd's API: the bot calls
 
 and expects the short link back as plain text. `key` is left out when no key
 is set. Only links on the shortener's own host (under its path, if it has
-one) are accepted. The key is never written to the log.
+one) are accepted, as `<shortener_url>/<code>` or `<shortener_url>/<prefix>/<code>`. The key is never written to the log.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -652,6 +734,26 @@ again**, and every six hours while it stays open.
   repository, over HTTPS. It checks the plugin id, not a checksum.
 - The repository must be public: openHop calls GitHub without signing in.
 
+### Automatic updates (off by default)
+
+Tick **Install new releases automatically** on the Updates card and save.
+The bot then checks GitHub itself every 6 hours (1 hour after a failed
+check). When a newer full release is out it:
+
+1. downloads the release's wheel from GitHub into its data folder
+   (`data/updates/`);
+2. computes its SHA-256 and compares it with the digest GitHub publishes for
+   the file and with the release's `.whl.sha256` file. Every one that is
+   published must match, and at least one must be. Otherwise the wheel is
+   deleted, nothing is installed, and a `problems` notification says why;
+3. installs it and restarts through openHop's plugin manager (the
+   `plugin-manager.sock` socket openHop's own Plugins page uses), and sends
+   an `update` notification.
+
+Each version is tried once; a failed one is tried again an hour later. The
+card shows the last automatic update and how it went. With it off, nothing
+changes: the button above is how you update.
+
 **One-time step for a wheel install.** openHop only records which repository
 a plugin comes from when it installs it from its catalogue. After installing
 by uploading the wheel, the card says **Unavailable**. Record the repository
@@ -676,6 +778,15 @@ in catalogue`. openHop keeps a `source` that is already set.
 
 openHop keeps the field through later installs and updates, uploaded or not.
 
+## Config backups
+
+The bot keeps a copy of the configuration every time it changes, and before
+an automatic update: the last 50, and one a day for 30 days, in
+`data/config_backups/`. On the **Advanced** tab, **Show backups** lists them;
+**Restore** loads one into the form (your companion address stays as it is),
+and Save applies it. **Download** saves a copy. They hold the same secrets as
+the configuration.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -685,7 +796,7 @@ openHop keeps the field through later installs and updates, uploaded or not.
 | Check fails with `plugin not in catalogue: openhop.openbot` | openHop marked the plugin as a catalogue install during a one-click update. Set `"source": "local"` in its `state.json` (the one-time step in [Updating](#updating)), then click **Check again**. |
 | Updates card says **Check failed** | The repeater could not reach GitHub, or hit GitHub's limit of 60 unauthenticated API calls an hour (shared with openHop's own plugin checks). Wait and click **Check again**. |
 | Update failed | The notice shows openHop's error. A failed download changes nothing. A failed install happens after openHop has stopped the bot, so check the plugin's state on the Plugins page and start it if needed; its log has the details. |
-| State `FAILED` or log shows `Companion connection lost ... retry` | Companion not listening. Check step 3, the port, and that nothing else (another plugin, a phone app) holds the companion. |
+| State `FAILED` or log shows `Companion connection lost ... retry` | Companion not listening. Check the Bot companion card on Status (step 2), the port, and that nothing else (another plugin, a phone app) holds the companion. |
 | Bot never answers | Look at the activity list in the plugin page. A `skip` entry names the reason: `channel ... not in scope`, `region ... not in scope`, `protected channel`, `banned (...)`, `requester cooldown`, `command cooldown`, `requester rate limit`. |
 | Someone is ignored and you don't know why | Moderation tab: **Test a name**. A rule or an automatic ban is named; lift an automatic ban there. |
 | No unscoped replies | The channel needs an enabled entry under **Replies to unscoped senders**, the bot needs the channel's key (an error entry says so), and the sender must have sent a plain flood the bot could verify. Check the caps: one per sender per 24 h by default. |
@@ -718,5 +829,7 @@ Logs: the Plugins page, or `.../openhop.openbot/logs/plugin.log`. Set
   put it in `FAILED`.
 - **Upgrade**: the update button on the Status tab ([Updating](#updating)),
   or upload the new wheel. `data/` survives either way.
-- **Uninstall**: the manager asks whether to delete `data/` (and the roster
-  with it). The companion in `config.yaml` is yours to remove.
+- **Uninstall**: press **Remove** on the Status tab's Bot companion card
+  first if you want the bot's companion gone too, then uninstall on the
+  Plugins page; the manager asks whether to delete `data/` (and the roster
+  and config backups with it).

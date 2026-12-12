@@ -18,7 +18,7 @@ import re
 import site
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Mapping, Tuple
 
 from .engine.schedule import Schedule
 
@@ -105,6 +105,15 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
         chans.append({"idx": idx, "name": name, **({"secret": secret} if secret else {})})
     cfg["channels"] = chans
 
+    from .mesh.discovery import valid_name
+    join = []
+    for n in _str_list(cfg.get("join")):
+        if not valid_name(n):
+            problems.append(f"join: {n!r} is not a hashtag channel (#name); skipped")
+        elif n not in join:
+            join.append(n)
+    cfg["join"] = join
+
     cmds = []
     seen_ids, seen_trig = set(), set()
     for i, c in enumerate(cfg.get("commands") or []):
@@ -124,9 +133,14 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
         except (TypeError, ValueError):
             problems.append(f"command {cid}: bad cooldown_s")
             cooldown = 10.0
+        y = c.get("yield")
+        if y is not None and not isinstance(y, bool):
+            problems.append(f"command {cid}: yield must be true, false or null (got {y!r}); "
+                            "using the default")
+            y = None
         seen_ids.add(cid)
         seen_trig.add(trig.lower())
-        cmds.append({**c, "id": cid, "trigger": trig, "cooldown_s": cooldown})
+        cmds.append({**c, "id": cid, "trigger": trig, "cooldown_s": cooldown, "yield": y})
     # Aliases second, so an alias can never take a later command's trigger.
     for c in cmds:
         aliases = []
@@ -156,6 +170,44 @@ def validate(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
 
     _validate_moderation(cfg, problems)
     _validate_notify(cfg, problems)
+    _validate_discovery(cfg, problems)
+    admins = []
+    raw = cfg.get("admins")
+    for i, a in enumerate(raw if isinstance(raw, list) else [], 1):
+        if not isinstance(a, dict):
+            problems.append(f"admins #{i}: must be an object with name and/or pubkey; skipped")
+            continue
+        name = str(a.get("name") or "").strip()[:32]
+        key = str(a.get("pubkey") or "").strip().lower()
+        if key and not (12 <= len(key) <= 64 and all(c in "0123456789abcdef" for c in key)):
+            problems.append(f"admins #{i}: pubkey is not a public key (hex, 12+ digits); "
+                            "skipped")
+            continue
+        if not name and not key:
+            problems.append(f"admins #{i}: needs a name or a pubkey; skipped")
+            continue
+        admins.append({"name": name, "pubkey": key})
+    cfg["admins"] = admins
+    up = cfg.get("updates")
+    up = up if isinstance(up, dict) else {}
+    auto = up.get("auto", False)
+    if not isinstance(auto, bool):
+        problems.append(f"updates.auto must be true or false (got {auto!r}); using false")
+        auto = False
+    cfg["updates"] = {"auto": auto}
+    act = cfg.get("active", True)
+    if not isinstance(act, bool):
+        problems.append(f"active must be true or false (got {act!r}); using true")
+        act = True
+    cfg["active"] = act
+
+    from .mesh.etiquette import LIMITS
+    for key, (default, lo, hi) in LIMITS.items():
+        _number(cfg["limits"], key, default, lo, hi, "limits." + key, problems)
+    from .engine import parts
+    for key, (default, lo, hi) in parts.LIMITS.items():
+        _number(cfg["limits"], key, default, lo, hi, "limits." + key, problems,
+                integer=key in parts.INTEGER)
 
     hb = (cfg.get("node") or {}).get("path_hash_bytes")
     if hb not in (None, 1, 2, 3):
@@ -327,6 +379,42 @@ def _validate_moderation(cfg: Dict[str, Any], problems: List[str]) -> None:
     cfg["nudges"] = nudges
 
 
+def _validate_discovery(cfg: Dict[str, Any], problems: List[str]) -> None:
+    """discovery: enabled, corescope (bools), admins (hex keys of 12+ digits),
+    names (hashtag channel names). Bad entries are reported and dropped."""
+    from .mesh.discovery import valid_name
+
+    d = cfg.get("discovery")
+    if not isinstance(d, dict):
+        if d is not None:
+            problems.append("discovery must be an object; using the defaults")
+        d = {}
+    out: Dict[str, Any] = {}
+    for key in ("enabled", "corescope"):
+        v = d.get(key, True)
+        if not isinstance(v, bool):
+            problems.append(f"discovery.{key} must be true or false (got {v!r}); using true")
+            v = True
+        out[key] = v
+    admins = []
+    for a in _str_list(d.get("admins")):
+        a = a.lower()
+        if len(a) >= 12 and len(a) <= 64 and all(c in "0123456789abcdef" for c in a):
+            admins.append(a)
+        else:
+            problems.append(f"discovery.admins: {a!r} is not a public key (hex, 12+ digits); "
+                            "skipped")
+    out["admins"] = admins
+    names = []
+    for n in _str_list(d.get("names")):
+        if valid_name(n):
+            names.append(valid_name(n))
+        else:
+            problems.append(f"discovery.names: {n!r} is not a channel name (#name); skipped")
+    out["names"] = names
+    cfg["discovery"] = out
+
+
 def _validate_notify(cfg: Dict[str, Any], problems: List[str]) -> None:
     """notify: targets (channel slots or admin DMs by public key), the event
     switches and the hourly cap. Bad targets are reported and skipped."""
@@ -404,5 +492,44 @@ def _validate_notify(cfg: Dict[str, Any], problems: List[str]) -> None:
     cfg["notify"] = out
 
 
+# Built-in commands a config saved before ``commands_offered`` existed has
+# already been offered: the 1.9.0 defaults. Anything newer is added once.
+BASELINE_COMMANDS = ("path", "ping", "mpath", "seen", "whois", "stats", "wx", "help", "about",
+                     "region", "me")
+
+
+def offer_new_commands(cfg: Dict[str, Any], dflt: Mapping[str, Any]
+                       ) -> Tuple[Dict[str, Any], List[str]]:
+    """Add the shipped commands this config hasn't been offered yet; returns
+    (config, ids added). A saved ``commands`` list replaces the defaults, so
+    without this a new built-in command never reaches an existing install.
+    ``commands_offered`` records every built-in id offered, so one the
+    operator deleted stays deleted. The page applies the same rule and saves
+    the record."""
+    shipped = [c for c in dflt.get("commands") or [] if isinstance(c, dict) and c.get("id")]
+    offered = cfg.get("commands_offered")
+    if not isinstance(offered, list):
+        offered = list(BASELINE_COMMANDS)
+    cmds = cfg.get("commands")
+    if not isinstance(cmds, list):
+        return cfg, []
+    have = {str(c.get("id")) for c in cmds if isinstance(c, dict)}
+    added = []
+    for c in shipped:
+        if c["id"] not in offered and c["id"] not in have:
+            cmds.append(copy.deepcopy(c))
+            added.append(c["id"])
+    cfg["commands_offered"] = sorted(set(map(str, offered)) | {c["id"] for c in shipped})
+    return cfg, added
+
+
 def load(path: Path) -> Tuple[Dict[str, Any], List[str]]:
-    return validate(deep_merge(defaults(), read_json(path)))
+    raw = read_json(path)
+    dflt = defaults()
+    cfg = deep_merge(dflt, raw)
+    if isinstance(raw, dict) and "commands" in raw:
+        cfg, added = offer_new_commands(cfg, dflt)
+        if added:
+            logger.info("built-in commands new since this config was saved: %s",
+                        ", ".join(added))
+    return validate(cfg)

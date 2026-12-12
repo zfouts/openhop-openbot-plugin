@@ -42,8 +42,15 @@ EIGHTBALL = ["it is certain", "without a doubt", "most likely", "outlook good",
              "very doubtful", "my sources say no", "signs point to yes"]
 
 
-def fits(text: str) -> bool:
-    return len(text.encode("utf-8")) <= MAX_TEXT_BYTES
+def room(ctx: Optional[Dict[str, Any]]) -> int:
+    """Text bytes this reply may use: ``ctx["max_bytes"]`` (all its parts, set
+    by the engine), else one frame."""
+    v = (ctx or {}).get("max_bytes")
+    return int(v) if isinstance(v, int) and v > 0 else MAX_TEXT_BYTES
+
+
+def fits(text: str, ctx: Optional[Dict[str, Any]] = None) -> bool:
+    return len(text.encode("utf-8")) <= room(ctx)
 
 
 def fmt_dist(km: Optional[float], units: str) -> str:
@@ -128,20 +135,21 @@ def map_link(ctx: Dict[str, Any], hops: List[str]) -> Optional[str]:
     return "%s/#/map?packet=%s&hops=%s" % (cs.base, str(pkt).upper(), ",".join(hops))
 
 
-def _fit_hashes(head: str, hops: List[str], link: Optional[str], elide: bool) -> Optional[str]:
+def _fit_hashes(head: str, hops: List[str], link: Optional[str], elide: bool,
+                ctx: Optional[Dict[str, Any]] = None) -> Optional[str]:
     """``head h1,h2,... link`` in one frame. With ``elide``, hashes are dropped
     from the middle (first and last kept, joined by an ellipsis) until it fits.
     None when it cannot fit."""
     tail = " " + link if link else ""
     out = "%s %s%s" % (head, ",".join(hops), tail)
-    if fits(out) or not elide:
-        return out if fits(out) else None
+    if fits(out, ctx) or not elide:
+        return out if fits(out, ctx) else None
     n = len(hops)
     for keep in range(n - 1, 1, -1):
         a = (keep + 1) // 2
         chain = ",".join(hops[:a]) + ELLIPSIS + ",".join(hops[n - (keep - a):])
         out = "%s %s%s" % (head, chain, tail)
-        if fits(out):
+        if fits(out, ctx):
             return out
     return None
 
@@ -170,11 +178,15 @@ def fn_path(ctx: Dict[str, Any], arg: Optional[str]) -> str:
             log.warning("link shortening failed, trying the long link: %s", exc)
             attempts.append((long_url, False))
     attempts.append((None, True))
+    # a link split across two parts is no link: it has to fit in one
+    whole = ctx.get("part_bytes")
+    attempts = [(link, elide) for link, elide in attempts
+                if link is None or not isinstance(whole, int) or len(link.encode()) <= whole]
     for link, elide in attempts:
-        out = _fit_hashes(head, hops, link, elide)
+        out = _fit_hashes(head, hops, link, elide, ctx)
         if out:
             return out
-    return clamp_bytes("%s %s" % (head, ",".join(hops)))
+    return clamp_bytes("%s %s" % (head, ",".join(hops)), room(ctx))
 
 
 def fn_pathnames(ctx: Dict[str, Any], arg: Optional[str]) -> str:
@@ -202,9 +214,9 @@ def fn_pathnames(ctx: Dict[str, Any], arg: Optional[str]) -> str:
     for width in (0, 10, 6):
         chain = ">".join(_hop_label(h, width) for h in res["hops"])
         out = "%s %s" % (head, chain)
-        if fits(out):
+        if fits(out, ctx):
             return out
-    return clamp_bytes("%s %s" % (head, ">".join(h["hash"] for h in res["hops"])))
+    return clamp_bytes("%s %s" % (head, ">".join(h["hash"] for h in res["hops"])), room(ctx))
 
 
 def _with_corescope(corescope, hops: List[str], local):
@@ -252,7 +264,8 @@ def fn_mpath(ctx: Dict[str, Any], arg: Optional[str]) -> str:
     if not ctx.get("_mpath_queued"):
         ctx["_mpath_queued"] = True
         shortener = ctx.get("shortener")
-        later.append((wait, lambda: mpath.report(cs, shortener, sender, pkt)))
+        whole = ctx.get("part_bytes")
+        later.append((wait, lambda: mpath.report(cs, shortener, sender, pkt, part_bytes=whole)))
     return mpath.ack(sender, wait)
 
 
@@ -321,7 +334,7 @@ def fn_new_nodes(ctx, arg):
     names = ctx["store"].new_since(int(time.time()) - 86400)
     if not names:
         return "no new nodes in 24h"
-    return clamp_bytes("new 24h: " + ", ".join(names), MAX_TEXT_BYTES - 20)
+    return clamp_bytes("new 24h: " + ", ".join(names), room(ctx) - 20)
 
 
 def fn_lastmsg(ctx, arg):
@@ -331,7 +344,8 @@ def fn_lastmsg(ctx, arg):
     m = ctx["store"].last_msg(name)
     if not m:
         return "nothing heard from '%s'" % name[:24]
-    return clamp_bytes("%s %s in %s: %s" % (m["sender"], rel_age(m["ts"]), m["channel"], m["text"]))
+    return clamp_bytes("%s %s in %s: %s" % (m["sender"], rel_age(m["ts"]), m["channel"], m["text"]),
+                       room(ctx))
 
 
 def fn_top_talkers(ctx, arg):
@@ -370,7 +384,7 @@ def fn_forecast(ctx, arg):
     wcfg = (ctx.get("cfg") or {}).get("weather") or {}
     units = pick_units(wcfg.get("units") or "auto", place.country, ctx.get("units") or "metric")
     out = w.forecast_text(place.lat, place.lon, units=units,
-                          limit_bytes=MAX_TEXT_BYTES - len(place.label.encode()) - 2)
+                          limit_bytes=room(ctx) - len(place.label.encode()) - 2)
     return "%s: %s" % (place.label, out)
 
 
@@ -408,7 +422,7 @@ def fn_help(ctx, arg):
     if not cmds:
         return "no commands"
     out = "cmds: " + " ".join(cmds)
-    return out if fits(out) else clamp_bytes(out)
+    return out if fits(out, ctx) else clamp_bytes(out, room(ctx))
 
 
 def fn_uptime(ctx, arg):
@@ -529,6 +543,69 @@ def _ctx(key: str, default: str = ""):
     return fn
 
 
+def _channel_admin(ctx) -> bool:
+    """A DM from a key in ``admins`` or ``discovery.admins``. Only a DM counts:
+    anyone can take an admin's name on a channel, not their key."""
+    prefix = bytes(ctx.get("sender_prefix") or b"").hex()
+    if ctx.get("channel") != "dm" or len(prefix) < 12:
+        return False
+    cfg = ctx.get("cfg") or {}
+    keys = list((cfg.get("discovery") or {}).get("admins") or [])
+    keys += [a.get("pubkey") for a in cfg.get("admins") or [] if isinstance(a, dict)]
+    return any(str(k or "").lower().startswith(prefix) for k in keys)
+
+
+CHANNELS_ON_AIR = 5             # the busiest; the page lists them all
+
+
+def fn_channels(ctx, arg):
+    """`!channel`: hashtag channels heard nearby. `!channel add #name` (anyone)
+    and `!channel del #name` (admins, by DM). See mesh/discovery.py."""
+    d = ctx.get("discovery")
+    if d is None or not d.enabled:
+        return "channel discovery is off"
+    words = _arg(ctx, arg).split()
+    if not words:
+        names = d.on_air_names()[:CHANNELS_ON_AIR]
+        if not names:
+            return "no channels heard yet"
+        if not d.has_remote:
+            return "channels heard here: " + ", ".join(n for n, _ in names)
+        mark = any(here for _, here in names)
+        return "channels: " + ", ".join(n + ("*" if here else "") for n, here in names) \
+            + (" (* heard here)" if mark else "")
+    verb, name = words[0].lower(), (words[1] if len(words) > 1 else "")
+    admin, dry = _channel_admin(ctx), bool(ctx.get("dry_run"))
+    if verb == "add":
+        status, name, n = d.suggest(name, "onair", by=str(ctx.get("sender") or ""),
+                                    admin=admin, dry=dry)
+        return {
+            "listed": ("%s: would list it, %d heard" if dry else "%s: listed, %d heard") % (name, n),
+            "already": "%s: already listed" % name,
+            "shown": "%s: %s" % (name, "would show it" if dry else "shown"),
+            "pending": "%s: not heard yet, will list it when I do" % name,
+        }.get(status, "%s: not a channel name" % name)
+    if verb in ("del", "hide", "rm"):
+        if not admin:
+            return "admins only, by DM"
+        if dry:
+            return "%s: would hide it" % name
+        return "%s: %s" % (name, "hidden" if d.hide(name) else "not listed")
+    return "!channel, !channel add #name, !channel del #name"
+
+
+def fn_openbots(ctx, arg):
+    """The OpenBots whose signed status was heard on #openbot in the last 7 days,
+    this one first."""
+    peers = ctx.get("peers")
+    me = str(ctx.get("gateway") or "this bot")
+    items = ["%s %s (me)" % (me, __version__)]
+    if peers is not None:
+        for r in peers.recent():
+            items.append("%s %s" % (r["name"], r["version"]))
+    return "openbots: " + ", ".join(items)
+
+
 def fn_region_tag(ctx, arg):
     r = ctx.get("region") or ""
     return " [%s]" % r if r.startswith(("#", "$")) else ""
@@ -576,6 +653,8 @@ BUILTINS = {
     "about": fn_about,
     "region_check": fn_region_check,
     "me": fn_me,
+    "channels": fn_channels,
+    "openbots": fn_openbots,
 }
 
 HELP = {
@@ -621,6 +700,10 @@ HELP = {
     "about": "What this bot is: OpenBot version, uptime, the help command and a link"
              " to the repository",
     "region_check": "Whether the request carried a region, as the radio heard it (!region)",
+    "openbots": "The OpenBots heard on #openbot in the last 7 days, with their versions"
+                " (!openbots)",
+    "channels": "Hashtag channels heard nearby, busiest first (!channel); 'add #name' tries"
+                " a name (anyone), 'del #name' hides one (discovery admins, by DM)",
     "me": "What this bot knows about the sender: this message's hops and SNR, their"
           " adverts, distance, and messages in 24h (!me)",
 }

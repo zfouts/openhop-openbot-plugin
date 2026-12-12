@@ -18,6 +18,105 @@ The shipped `config.default.json` is the complete schema. A saved config is
 deep-merged over it, so a partial config is valid. Lists replace, they do
 not merge.
 
+### Automatic updates
+
+```json
+"updates": {"auto": false}
+```
+
+On, the bot checks GitHub for a newer full release every 6 hours (1 hour
+after a failure), downloads its wheel, checks its SHA-256 against GitHub's
+asset digest and the release's `.whl.sha256` (every one published must match,
+at least one must exist), and only then installs it and restarts through
+openHop's plugin-manager socket. One try per version, again an hour after a
+failure, which also sends a `problems` notification. Off (the default), the
+page's update button, which uses openHop's updater, is the only way.
+
+### Companion and on/off
+
+```json
+"companion": {"host": "127.0.0.1", "port": 5001}, "active": true
+```
+
+A changed `host` or `port` takes effect within seconds: the bot drops its
+session and connects to the new address, with no restart. `active: false`
+turns the bot off: everything queued or waiting to go out is cancelled
+(`tx_log` outcome `dropped`), and from then on it answers nothing and sends
+nothing (replies, unscoped replies, announcements, notifications, the `send`
+action), while it keeps listening, counting and discovering channels.
+
+`setup` belongs to the page's Bot companion card (Connect, Rotate key,
+Remove, which call openHop's identity API with the operator's sign-in); the
+bot ignores it: `{"retired": [{"port": 5003, "at": 1731170000}],
+"remove_failed": null | {"name", "port", "error", "at"}}`. `retired` are
+ports of companions removed since openHop last started (openHop keeps them
+until it restarts), never reused before then.
+
+### Backups
+
+Every time the bot loads a changed `config.json`, and right before an
+automatic update installs, it keeps a copy in `data/config_backups/` (the
+file as saved, without `_cmd`), with the bot version and the top-level keys
+that changed (commands as `+id` / `-id`). It keeps the last 50 and the newest
+copy of each day for 30 days. The `backups` and `backup_get` actions read
+them; the page's Restore loads one into the form (keeping the current
+`companion` and `setup`) to review and save.
+
+### Joining channels
+
+```json
+"join": ["#openbot"]
+```
+
+Hashtag channels the bot joins without a fixed slot. On every connect, after
+writing `channels`, the bot reads every slot back; each `join` name goes in
+the slot that already holds it, or else the first slot the radio reports
+empty. A slot that holds something else, or doesn't answer, is never
+written. With no empty slot the channel is skipped and an `error` activity
+says so. `#openbot` is joined by default (a config saved without `join` gets
+it); `[]` joins nothing.
+
+**OpenBots on #openbot.** OpenBots on the channel named `#openbot` share a
+signed status, as MeshCore channel data (`GRP_DATA`, data type `0x4F42`):
+chat apps show channel data nowhere, so people on #openbot see nothing, but
+nothing is hidden either. Anyone can read, check or send one:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | protocol, `1` |
+| 1 | 1 | type, `1` = status |
+| 2 | 4 | unix time (little-endian, as all integers) |
+| 6 | 32 | the sender's MeshCore public key |
+| 38 | 1 | flags: bit 0 = turned on |
+| 39 | 1 | version length *n* (at most 24), then *n* bytes of ASCII version |
+| 40+*n* | 4 | uptime, seconds |
+| | 2 | airtime used in the last hour, tenths of a second |
+| | 2 | hourly airtime budget, seconds |
+| | 2 | replies sent in 24 h |
+| | 2 | frames dropped or failed in 24 h |
+| | | (later versions may add fields here; readers ignore them) |
+| end − 64 | 64 | Ed25519 signature over every byte before it |
+
+The companion signs it with the bot's own identity key (MeshCore
+`CMD_SIGN_*`; the private key stays in openHop). A bot accepts a status only
+if the signature verifies against the key inside it, its time is within the
+last 24 hours and at most 10 minutes ahead, and the key isn't its own. The
+name shown is the one in that key's advert, when the radio heard one (else
+the key's first 8 hex digits).
+
+A bot sends its status after connecting (unless it sent one in the last
+hour), every 6 hours, and when its own airtime passes half its budget (at
+most hourly). From what it hears it:
+
+- lists the other OpenBots (page, `runtime.openbots`, and `!openbots`, the
+  default `openbots` command that answers only on #openbot: `openbots:
+  LibertyHillBot 2.0.0 (me), SaBot 2.0.0`, statuses from the last 7 days);
+- backs off when a neighbour that reported in the last 3 hours used over half
+  its budget: quiet air and the wait before yielding replies grow up to 2x
+  (at a full budget);
+- tells the operator (`update` event), once per version, when a neighbour runs
+  a newer OpenBot.
+
 ### Radio
 
 The companion reports the radio it transmits on; the bot shows it as
@@ -50,7 +149,12 @@ list (or `null` for `dm`) means "inherit the global value".
 | Direct messages | `scope.allow_dm` | `commands[].dm` | inherit (`null`) |
 | Hop count | `scope.max_hops` | | no limit (`null`) |
 
-Channel names compare case-insensitively with or without the leading `#`.
+Channel names compare case-insensitively. A name listed with `#` means that
+hashtag channel only (`#openbot` never covers a private channel called
+`openbot`, which has its own key); one listed without `#` covers either
+(`bot` covers `#bot`). Sends to a named channel (notifications,
+announcements, `send`) pick the slot with exactly that name first, and refuse
+when the name fits more than one slot.
 `scope.protected_channels` always wins: a command never answers on Public
 even if it is listed.
 
@@ -92,6 +196,15 @@ unscoped, `#name` scopes to that region.
  "dm": null, "cooldown_s": 10}
 ```
 
+A saved `commands` list replaces the shipped defaults. So that new built-in
+commands still reach it, `commands_offered` lists every built-in command id
+the config has been offered. When the bot loads the config, and when the page
+loads it, a shipped command whose id is in neither `commands_offered` nor
+`commands` is added, and `commands_offered` becomes every shipped id (the page
+saves it with the next change). A config without `commands_offered` counts as
+having been offered the 1.9.0 set (`path ping mpath seen whois stats wx help
+about region me`). A built-in command you delete is not added back.
+
 `trigger` is matched case-insensitively against the start of the message
 text (after the sender's `name: ` prefix), on a word boundary; the longest
 match wins. `aliases` are extra triggers for the same command: they share
@@ -99,6 +212,84 @@ its id, cooldown and usage, and `{help}` lists only `trigger`. An alias that
 repeats any trigger or earlier alias is dropped and reported in
 `config_problems`; triggers always win over aliases. Everything after the
 matched trigger or alias is `{args}`.
+
+`yield` (`true`, `false`, or `null`/absent for the default) makes a channel
+reply stand down for another bot; see Sending below. The default is `false`
+for `path`, `ping`, `mpath`, `me`, `region`, `about`, `stats`, `channel` and
+`version`, whose answers depend on this bot's location or its own counts, and `true` for
+every other id, custom commands included. Anything else is reported in
+`config_problems` and treated as the default.
+
+### Sending
+
+Every frame goes through one queue, with these limits:
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `limits.tx_gap_s` | `2.5` | | Gap between transmissions |
+| `limits.tx_max_per_min` | `8` | | Transmissions per minute |
+| `limits.tx_airtime_s_per_hour` | `36` | 1-3600 | Seconds on air in any hour (36 = 1% duty cycle) |
+| `limits.quiet_s` | `2` | 0-30 | Silence needed before sending; `0` turns it off |
+| `limits.quiet_max_s` | `15` | 0-60 | Longest a frame waits for silence before it goes anyway |
+| `limits.yield_hop_s` | `2` | 0-30 | Extra wait per hop for replies that yield |
+| `limits.yield_jitter_s` | `2` | 0-30 | Random extra wait (0 to this) for replies that yield |
+| `limits.max_packet_bytes` | `99` | 64-255 | Largest packet the bot sends; longer texts go out in parts |
+| `limits.max_parts` | `4` | 1-8 | Most parts per text; anything longer is cut and ends with `…` |
+| `limits.part_gap_s` | `10` | 0-60 | Wait between parts (quiet air comes on top) |
+
+**Parts.** Every text the bot sends (replies and their extras, follow-ups,
+unscoped replies, announcements, notifications) whose whole packet would be
+larger than `max_packet_bytes` (node name, scope bytes and encryption padding
+included; a channel reply counts as scoped unless it is forced unscoped) goes
+out as numbered parts: `1/3 ...`, `2/3 ...`. A leading `@[name]` stays at the
+start of part 1 (`@[bob] 1/3 ...`). Parts break after `, ` `; ` ` | ` or `>`,
+else at a space. Part *n* is due `(n-1) * part_gap_s` after part 1. Part 1 is
+checked against the airtime budget for all the parts; if any part is not sent
+the rest are dropped (`tx_log` outcome `dropped`), and once part 1 is sent the
+rest no longer yield. Built-ins such as `{help}` and `{path}` fill all the
+parts instead of one frame (`!path` keeps every hop when it fits). A link in
+`{path}` or the `!mpath` follow-up is used only if it fits whole in one part.
+
+**Resend.** For 10 minutes after a reply or follow-up went out in parts, its
+requester can send exactly `n/N` or `n of N` (same channel, or a DM for a DM
+reply) to get part *n* again. Each part is resent at most once a minute;
+banned senders get nothing. Anything else is ordinary chat.
+
+**Airtime budget.** Every frame the bot sends counts: replies, follow-ups,
+unscoped replies, announcements, notifications and adverts. Frames sent with
+the radio settings unknown count 1 s each. The last hour is read back from
+`tx_log` at start, so a restart doesn't reset it. A frame that would go over
+is dropped (`tx_log` outcome `dropped`), never sent late; the first such drop
+in an hour sends a `problems` notification, if it fits the budget.
+
+**Quiet air.** A frame waits until the radio has heard nothing (apart from
+the bot's own frames relayed back) for `quiet_s`, but no more than
+`quiet_max_s`.
+
+**Yielding.** A channel reply from a command with `yield` on waits
+`min(hops, 6) * yield_hop_s` plus a random `0..yield_jitter_s` (unknown hops
+count as 6), so the bot nearest the requester answers first. If, before it
+goes out, any other node posts a message containing `@[<requester>]` on the
+same channel, the reply (all its parts) is dropped. The usage table records
+it as `skipped` with reason `yielded`, and the activity log as a `skip`.
+DMs, follow-ups, unscoped replies, announcements and notifications never
+yield.
+
+### Admins
+
+```json
+"admins": [{"name": "zach", "pubkey": "39aacb80...<64 hex>"}]
+```
+
+Requests from an admin skip the requester cooldown, each command's
+`cooldown_s`, the per-sender cap and automatic bans; the hourly airtime budget
+still applies. A DM is from an admin when its sender's 6-byte key prefix
+starts an admin `pubkey`. A channel message carries no key in MeshCore (only
+the name the sender typed), so on a channel an admin is matched by `name`
+(case and spacing ignored); anyone using that name skips the limits there too,
+and gains nothing else. Admins' keys may also hide channels by DM (`!channel
+del`), as `discovery.admins` may. Each entry needs a name or a pubkey (hex,
+12-64 digits); bad ones are reported and skipped.
 
 ### Per-sender limits
 
@@ -207,8 +398,8 @@ Off until there is a target and an event is on. A `channel` target is a
 configured slot (hashtag or private), never a protected channel; `region` as
 for announcements. A `dm` target is a companion contact by full public key;
 the bot can only DM contacts the companion has, and reports the ones it
-can't. Each event goes to every target as one message clamped to 160 bytes,
-through the TX queue (kind `notify`). `max_per_hour` (1-60, at least the
+can't. Each event goes to every target as one message (in numbered parts
+when longer than one packet), through the TX queue (kind `notify`). `max_per_hour` (1-60, at least the
 number of targets) caps frames on the air across every event: one event to
 three targets counts three, and an event goes to every target or none. Extra
 ones are dropped. Events:
@@ -218,7 +409,48 @@ ones are dropped. Events:
 | `update` | GitHub's newest stable release with a wheel (the repository in openHop's `state.json`, else `zfouts/openhop-openbot-plugin`) is newer than the running version. Checked only while `update` is on: from 1 minute after start, every 6 hours (1 hour after a failure), with a plain `openhop-openbot/<version>` User-Agent. Found while the companion is down, it is sent once it reconnects. | Once per version; remembered in `data/notify_state.json` once queued |
 | `ignored` | A banned sender's command was ignored, or an automatic ban began | Once per sender (DM senders by key) per 24 hours, and at most 3 events an hour |
 | `started` | The first companion connection after the bot starts | Once per run |
+| `channels` | Channel discovery confirmed a new hashtag channel (`New channel heard nearby: #houston (suggested by bob)`); not for hidden channels or the bot's own slots | Once per channel |
 | `problems` | New config problems after a save (the count only: problem text can quote config); CoreScope's region list failing 3 times in a row; 3 transmissions failing within 10 minutes (notifications themselves excluded) | Once per kind per 6 hours |
+
+### Channel discovery
+
+```json
+"discovery": {"enabled": true, "admins": [], "names": [], "corescope": true}
+```
+
+The bot lists the hashtag channels it hears nearby. A hashtag channel's key
+is `sha256("#name")[:16]`, so it can test a name against the traffic it hears
+on channels it hasn't joined: each group-text packet starts with a 1-byte hash
+of its key, and a name whose key decrypts a packet with that hash is a channel
+in use. Only payloads and counts are stored (`chan_*` tables in `openbot.db`);
+decrypting proves a key and the text is discarded.
+
+- Packets on the bot's own slots and on confirmed channels are counted for
+  them (a slot with a private key counts as private). Any other packet counts
+  against its hash byte and is kept as a sample: 8 per hash byte, 2048 in all,
+  7 days. Each packet counts once, however many relays repeat it.
+- Names tried: `#test #bot #emergency #weather #wardriving #general #local`,
+  the configured `regions`, `discovery.names`, CoreScope's channel list
+  (`GET /api/channels`, names starting with `#`, at start and every 30 minutes
+  while `discovery.corescope` and CoreScope are on; an empty or failed answer
+  is retried after 10 minutes), `#tags` in channel messages the bot reads
+  (not in commands), and `!channel add` / the page. Each is tried as given
+  and lowercased. At most 1000; names from chat and on air expire after 30
+  days.
+- `admins`: public keys (hex, at least 12 digits) allowed to hide a channel on
+  air. Only a DM counts: a DM sender matches when a key starts with their
+  6-byte prefix.
+
+On air, with the default `channel` command (`!channel`, alias `!channels`,
+reply `{channels}`, which does not yield):
+
+| Message | Reply |
+|---|---|
+| `!channel` | `channels: #wardriving, #test*, #houston, #lhtx-test* (* heard here)`: the top 5 of CoreScope's channels active in the last 24 hours (busiest first by its message count), then channels only this radio heard in the last 7 days; `*` marks the ones this radio heard. Never hidden channels or Public. Without CoreScope's list: `channels heard here: #test, #weather`. Nothing at all: `no channels heard yet` |
+| `!channel add #name` (anyone) | `#name: listed, 14 heard` / `already listed` / `not heard yet, will list it when I do` / `not a channel name`; an admin adding a hidden channel gets `shown` |
+| `!channel del #name` | In a DM from an admin: `#name: hidden` (not listed, not announced; works for names only CoreScope knows too) or `not listed`; otherwise `admins only, by DM` |
+
+A dry run (`test`) changes nothing (`would list it`, `would hide it`).
 
 ### CoreScope
 
@@ -285,7 +517,7 @@ result.
 
 | action | args | result |
 |---|---|---|
-| `test` | `text`, `channel` (or `"dm"`), `sender`, `region`, `hops` (optional hex chain) | `{"matched": "id" or null, "reply": "...", "reason": "..."}`, plus `"nudge": "..."` when `region` is `*` and the channel has an unscoped reply. Never transmits. |
+| `test` | `text`, `channel` (or `"dm"`), `sender`, `region`, `hops` (optional hex chain) | `{"matched": "id" or null, "reply": "...", "reason": "...", "parts": ["1/2 ...", "2/2 ..."]}` (`parts` is the reply as it would go out; one item when it fits one packet), plus `"nudge": "..."` when `region` is `*` and the channel has an unscoped reply. Never transmits. |
 | `send` | `channel` (name or idx), `text`, `region` | `{"queued": true}` |
 | `announce_now` | `id` | `{"queued": true}` |
 | `clear_cooldowns` | | `{"cleared": n}` |
@@ -296,6 +528,12 @@ result.
 | `corescope_regions` | | `{"regions": n, "partial": null \| "why"}`. Fetches CoreScope's region list now (`/api/scope-stats?window=7d` and `/api/scope-audit?window=1h`) and caches it in `data/corescope_regions.json`. Error when CoreScope or its region list (`corescope.regions`) is off, or the stats fetch fails; `partial` is set when only the repeater counts failed. The bot also fetches on start and every 6 hours. |
 | `usage` | `{"range": "24h"\|"7d"\|"30d"\|"90d"\|"1y"}` or `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}` | The usage report below. Dates are in `node.timezone`. |
 | `advert` | `{"flood": true\|false}` (default `true`) | `{"sent": bool, "flood": bool}`. Error if the companion is not connected. |
+| `nodes` | `q` (name, or the start of a key), `type`, `sort` (`name` `type` `last` `first` `hops` `snr` `adverts`), `desc` (bool; default newest/most first, names A-Z), `offset`, `limit` (at most 200) | `{"nodes": [{"pubkey", "name", "type", "first_heard", "last_heard", "hops", "snr", "path", "adverts", "latitude", "longitude"}], "total": n, "offset": n, "limit": n, "types": {"repeater": n, ...}}`: every node the bot knows, a page at a time. The page sends it with the last saved config, so unsaved edits are untouched. |
+| `backups` | | `{"backups": [{"id": "20261211-231500-123", "saved_at": 1797030900.1, "version": "2.0.0", "reason": "" \| "before update to 2.1.0", "config_changes": ["commands +version", "limits"]}]}`, newest first. |
+| `backup_get` | `id` | `{"id": "...", "config": {...}}`: that copy of `config.json`. |
+| `channel_add` | `name` | `{"status": "listed"\|"already"\|"shown"\|"pending", "name": "#name", "heard": n}`. Tries a channel name (and shows it if hidden). Error for a name that isn't one. |
+| `channel_hide`, `channel_show` | `name` | `{"changed": bool, "name": "#name"}`; `changed` is false when the channel isn't listed. |
+| `channel_names` | | `{"names": n, "listed": n}`. Fetches CoreScope's channel names now and tries them. Error when discovery, its CoreScope names or CoreScope are off, or the fetch fails. |
 
 `usage` reads the `usage` table in `openbot.db`: one row per request that
 matched a command trigger (not messages that matched none, and not `test`
@@ -365,7 +603,8 @@ comes back as the action's error.
 {
   "id": "openhop.openbot", "version": "1.0.0",
   "timestamp": 1731170000, "started_at": 1731160000,
-  "status": {"companion": "connected", "node_name": "alice-bot",
+  "status": {"companion": "connected", "companion_host": "127.0.0.1",
+             "companion_port": 5001, "active": true, "node_name": "alice-bot",
              "pubkey": "ab12...", "latitude": 32.9, "longitude": -97.3,
              "radio": {"freq_khz": 910525, "bw_hz": 250000, "sf": 10, "cr": 5,
                        "preamble": 16},
@@ -396,9 +635,25 @@ comes back as the action's error.
   "auto_bans": [{"sender": "bob", "since": 1731160000.0, "until": 1731246400.0,
                  "reason": "5 refusals by the per-sender cap in 600s"}],
   "update": {"running": "1.7.0", "latest": "1.7.0", "url": "https://github.com/...",
-             "available": false, "checked_at": 1731170000, "error": null},
+             "available": false, "checked_at": 1731170000, "error": null,
+             "auto_state": null | {"version": "1.8.0", "state": "downloading" | "installing"
+                                   | "restarting" | "failed", "error": null, "at": 1731170000}},
   "contacts": [{"name": "zach", "pubkey": "<64 hex>"}],
   "notify": {"sent": 3, "dropped": 0},
+  "tx": {"airtime_hour_s": 4.2, "budget_s": 36, "yielded": 1, "capped": 0,
+         "quiet_waits": 7},
+  "openbots": {"slot": 4, "status_at": 1731170000, "load_factor": 1.0,
+               "peers": [{"pubkey": "<64 hex>", "name": "SaBot", "version": "2.0.0",
+                          "first_seen": 1731100000, "last_seen": 1731170000,
+                          "status_ts": 1731169990, "hops": 3, "uptime_s": 86400,
+                          "active": true, "airtime_s": 4.2, "budget_s": 36,
+                          "replies": 12, "dropped": 0}]},
+  "discovery": {"enabled": true, "private_7d": 2, "candidates": 61, "samples": 40,
+                "channels": [{"name": "#houston", "source": "onair", "added_by": "bob",
+                              "first_heard": 1731100000, "last_heard": 1731170000,
+                              "hidden": false, "day": 4, "week": 31}],
+                "corescope": {"enabled": true, "attempt_at": 1731160000,
+                              "fetched_at": 1731160000, "error": null, "names": 49}},
   "mailbox": {"processed": ["c-..."], "results": {"c-...": {"ok": true}}}
 }
 ```
@@ -416,7 +671,10 @@ reply), `ban` (an automatic ban began or was lifted), `notify` (an operator
 notification was queued), `announce`, `tx`, `error`. `contacts` is the
 companion's contact list (up to 300), for picking notification admins.
 `update` is the bot's own release check; `notify` counts notifications sent
-and dropped by the hourly cap since start. `activity` holds the newest 100 entries, newest last.
+and dropped by the hourly cap since start. `tx.airtime_hour_s` is airtime
+used in the last hour; `yielded`, `capped` and `quiet_waits` count replies
+left to another bot, frames dropped at the airtime budget and frames that
+waited for quiet air since start. `activity` holds the newest 100 entries, newest last.
 `roster.recent` holds up to 50 nodes, newest first.
 
 ## Updates (openHop's API, not the bot)

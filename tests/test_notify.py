@@ -57,8 +57,8 @@ def test_latest_release_is_the_highest_stable_one_with_a_wheel():
     get = FakeGet(data=[rel("edge", pre=True), rel("v1.7.0", draft=True), rel("v1.6.0"),
                         rel("v1.10.0", wheel=False), rel("v1.5.0"), rel("v2.0.0-rc.1", pre=True)])
     out = latest_release("zfouts/openhop-openbot-plugin", user_agent="ua", get=get)
-    assert out == {"version": "1.6.0", "tag": "v1.6.0",
-                   "url": "https://github.com/o/r/releases/tag/v1.6.0"}
+    assert {k: out[k] for k in ("version", "tag", "url")} == {
+        "version": "1.6.0", "tag": "v1.6.0", "url": "https://github.com/o/r/releases/tag/v1.6.0"}
     url, headers = get.calls[0]
     assert url.startswith("https://api.github.com/repos/zfouts/openhop-openbot-plugin/releases")
     assert headers["User-Agent"] == "ua"
@@ -199,7 +199,8 @@ def test_notify_config_is_validated():
     n = cfg["notify"]
     assert n["targets"] == [{"kind": "channel", "channel": "#ops", "region": "#tx-dfw"},
                             {"kind": "dm", "pubkey": ADMIN, "name": "zach"}]
-    assert n["events"] == {"update": True, "ignored": False, "started": False, "problems": False}
+    assert n["events"] == {"update": True, "ignored": False, "started": False, "problems": False,
+                           "channels": False}
     assert n["max_per_hour"] == 6
     text = " ".join(problems)
     for needle in ("Public", "no channel", "abcd", "carrier-pigeon", "max_per_hour",
@@ -210,7 +211,8 @@ def test_notify_config_is_validated():
 def test_notify_ships_off():
     from openhop_openbot.config import defaults
     assert defaults()["notify"] == {"targets": [], "events": {"update": False, "ignored": False,
-                                                              "started": False, "problems": False},
+                                                              "started": False, "problems": False,
+                                                              "channels": False},
                                     "max_per_hour": 6}
 
 
