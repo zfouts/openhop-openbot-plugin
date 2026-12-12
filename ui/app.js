@@ -44,7 +44,7 @@ const NAV = [
   ['Replies', [['commands', 'Commands'], ['announce', 'Announcements'], ['weather', 'Weather'], ['send', 'Send']]],
   ['Mesh', [['scope', 'Scope & Regions'], ['channels', 'Channels'], ['corescope', 'CoreScope']]],
   ['Safety', [['moderation', 'Moderation'], ['notify', 'Notifications']]],
-  ['System', [['advanced', 'Advanced']]],
+  ['System', [['node', 'Node'], ['advanced', 'Advanced']]],
 ];
 const TABS = NAV.flatMap(([, items]) => items);
 
@@ -1549,21 +1549,37 @@ function tabNotify() {
 
 // ---------------------------------------------------------------- tab: weather
 function tabWeather() {
-  const w = cfg.weather, node = cfg.node;
+  const w = cfg.weather;
   return { el: h('div', {},
     h('div', { class: 'card stack' }, h('h2', { text: 'Weather (!wx)' }),
       h('p', { class: 'hint', text: 'Users ask for a place: !wx 76131, !wx Karlsruhe, !wx 32.9,-97.3. Places are looked up with OpenStreetMap Nominatim and forecasts come from Open-Meteo. Both are free, need no key, and work worldwide.' }),
       h('div', { class: 'grid' },
         field('Units', sel(w, 'units', [['auto', 'Auto (by the place asked about)'], ['imperial', 'Imperial (F, mph)'], ['metric', 'Metric (C, km/h)']])),
         field('Default country for bare postal codes', textIn(w, 'default_country', { mono: true, ph: 'us' }), 'A bare 76131 is Fort Worth in the US and Karlsruhe in Germany. This picks which one; users can still type "76131 DE". Empty = worldwide.'),
-        field('Contact (optional)', textIn(w, 'contact', { mono: true, ph: 'you@example.com' }), 'Added to the User-Agent sent to Nominatim and Open-Meteo, as their usage policies ask.'))),
+        field('Contact (optional)', textIn(w, 'contact', { mono: true, ph: 'you@example.com' }), 'Added to the User-Agent sent to Nominatim and Open-Meteo, as their usage policies ask.')))) };
+}
+
+/* The bot as a node: its name, where it is, its clock, and its radio link. */
+function tabNode() {
+  const node = cfg.node;
+  const pos = mapLink(node.latitude, node.longitude, 'Show on a map');
+  return { el: h('div', {},
     h('div', { class: 'card stack' }, h('h2', { text: 'This node' }),
-      h('p', { class: 'hint', text: 'Position is used for !path distances. Timezone drives {time}, {date} and announcement schedules.' }),
       h('div', { class: 'grid' },
-        field('Node name', textIn(node, 'name')), field('Latitude', numIn(node, 'latitude', { nullable: true, min: -90, max: 90, ph: 'e.g. 32.9' })),
-        field('Longitude', numIn(node, 'longitude', { nullable: true, min: -180, max: 180, ph: 'e.g. -97.3' })),
-        field('Timezone (IANA)', textIn(node, 'timezone', { mono: true, ph: 'America/Chicago' })),
-        field('Units for distances', sel(node, 'units', [['imperial', 'Imperial'], ['metric', 'Metric']]))))) };
+        field('Node name', textIn(node, 'name'), 'Renames the radio when the bot connects. Empty keeps its current name.'),
+        field('Timezone (IANA)', textIn(node, 'timezone', { mono: true, ph: 'America/Chicago' }), 'For {time}, {date} and announcement schedules.'),
+        field('Units for distances', sel(node, 'units', [['imperial', 'Imperial'], ['metric', 'Metric']])))),
+    h('div', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow', text: 'Position' }), pos || null),
+      h('p', { class: 'hint', text: 'Used for !path distances. Empty uses the position the companion advertises, if any.' }),
+      h('div', { class: 'grid' },
+        field('Latitude', numIn(node, 'latitude', { nullable: true, min: -90, max: 90, ph: 'e.g. 32.9' })),
+        field('Longitude', numIn(node, 'longitude', { nullable: true, min: -180, max: 180, ph: 'e.g. -97.3' })))),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Companion and radio' }),
+      h('p', { class: 'hint', text: 'Connect, Rotate key and Remove are on the Status tab. Change these only for a companion you set up by hand.' }),
+      h('div', { class: 'grid' },
+        field('Companion host', textIn(cfg.companion, 'host', { mono: true })), field('Companion port', numIn(cfg.companion, 'port', { min: 1, max: 65535, step: 1 })),
+        field('Path hash bytes', numIn(node, 'path_hash_bytes', { min: 1, max: 3, step: 1 }), 'Bytes per hop hash (1 to 3). Must match the mesh.'),
+        field('Preamble (symbols)', numIn(node, 'preamble_symbols', { min: 4, max: 64, step: 1 }), 'Only for the airtime estimate on the Usage tab. Most MeshCore radios use 16.')))) };
 }
 
 // ---------------------------------------------------------------- tab: send
@@ -2283,12 +2299,9 @@ function tabAdvanced() {
   });
   load();
   return { el: h('div', {},
-    h('div', { class: 'card stack' }, h('h2', { text: 'Companion & node' }),
+    h('div', { class: 'card stack' }, h('h2', { text: 'Logging' }),
       h('div', { class: 'grid' },
-        field('Companion host', textIn(cfg.companion, 'host', { mono: true })), field('Companion port', numIn(cfg.companion, 'port', { min: 1, max: 65535, step: 1 })),
-        field('path_hash_bytes', numIn(cfg.node, 'path_hash_bytes', { min: 1, max: 3, step: 1 }), 'Bytes per hop hash (1 to 3). Must match the mesh.'),
-        field('Preamble (symbols)', numIn(cfg.node, 'preamble_symbols', { min: 4, max: 64, step: 1 }), 'Only for the airtime estimate on the Usage tab. Most MeshCore radios use 16.'),
-        field('Log level', sel(cfg, 'log_level', ['DEBUG', 'INFO', 'WARNING', 'ERROR'].map((x) => [x, x]))))),
+        field('Log level', sel(cfg, 'log_level', ['DEBUG', 'INFO', 'WARNING', 'ERROR'].map((x) => [x, x])), 'What goes in the plugin log. DEBUG is noisy.'))),
     h('div', { class: 'card stack' }, h('h2', { text: 'Limits' }),
       h('div', { class: 'grid' },
         field('Gap between transmissions (s)', numIn(cfg.limits, 'tx_gap_s', { min: 0 })), field('Max transmissions per minute', numIn(cfg.limits, 'tx_max_per_min', { min: 0, step: 1 })),
@@ -2324,7 +2337,7 @@ function airtimeCard(tx) {
 }
 
 // ---------------------------------------------------------------- shell
-const BUILDERS = { channels: tabChannels, status: tabStatus, commands: tabCommands, scope: tabScope, moderation: tabModeration, announce: tabAnnounce, notify: tabNotify, weather: tabWeather, send: tabSend, activity: tabActivity, usage: tabUsage, nodes: tabNodes, corescope: tabCoreScope, advanced: tabAdvanced };
+const BUILDERS = { node: tabNode, channels: tabChannels, status: tabStatus, commands: tabCommands, scope: tabScope, moderation: tabModeration, announce: tabAnnounce, notify: tabNotify, weather: tabWeather, send: tabSend, activity: tabActivity, usage: tabUsage, nodes: tabNodes, corescope: tabCoreScope, advanced: tabAdvanced };
 
 /* Sidebar on wide screens, a grouped menu on narrow ones (CSS shows one). */
 function renderTabs() {

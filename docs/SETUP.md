@@ -70,7 +70,7 @@ identities:
         tcp_timeout: 0
 ```
 
-Then set the companion host and port on the **Advanced** tab. The bot follows
+Then set the companion host and port on the **Node** tab. The bot follows
 a changed host or port within seconds, without a restart. Keep the
 `identity_key`: it is the private key, and without it the bot comes back as a
 new node.
@@ -381,7 +381,7 @@ Per-sender limits are in [their own section](#per-sender-limits).
 The Usage tab's **What the bot sent** shows how much airtime the bot actually
 uses, so you can tell whether these are set right. Airtime is estimated from
 each message's size and the radio settings the companion reports (shown on
-the Status tab), plus `node.preamble_symbols` (Advanced tab, default 16),
+the Status tab), plus `node.preamble_symbols` (Node tab, default 16),
 which the companion does not report and which only affects the estimate. It
 counts the bot's own transmission: every repeater that forwards a flood sends
 it again.
