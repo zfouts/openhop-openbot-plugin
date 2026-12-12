@@ -31,24 +31,35 @@ plugin's page in the openHop web UI.
 
 ## Features
 
-- Joins `#openbot` in a free channel slot (never overwriting one), where OpenBots share a signed status (version, uptime, airtime, load) that chat apps don't show: each lists the others (`!openbots` there), and backs off when its neighbours are busy; remove it from the list to stay out
-- One-click setup: Connect creates the bot's companion from the plugin page (no keygen, no `config.yaml`, no restart), with Turn off, Rotate key and Remove
-- Custom commands with reply templates ([docs/TEMPLATES.md](docs/TEMPLATES.md)), and aliases
-- Scope commands by channel, region, DM or hop count. The bot never replies on Public.
-- A region table that pulls the regions CoreScope knows and marks the ones this radio has verified on air
-- Per-sender limits that follow the sender across channels, plus airtime limits
-- Polite on air: waits for a quiet channel, keeps an hourly airtime budget that survives restarts, and lets the nearest bot answer when several hear the same request
-- Small packets: long replies go out as numbered parts of at most 99 bytes per packet, spaced apart, and anyone who missed one can send `2/3` to get it again
-- Channel discovery: lists the hashtag channels active nearby, confirmed by decrypting traffic the radio hears (never storing it), with `!channel`, `!channel add #name` and a notification when a new one turns up
-- Admins who skip cooldowns and per-sender limits (by key in DMs, by name on channels)
-- Bans by regular expression, and optional automatic bans for senders who keep hitting the limits
-- Channel traffic by region: how much of each channel's traffic has no region
-- Optional, rate-limited replies telling senders their message had no region
-- Scheduled announcements
-- Operator notifications by channel or DM: a new release is out, someone was ignored, the bot started, or something needs attention
-- Usage charts for each command, user, channel and region
-- Config backups on every change, with one-click restore from the plugin page
+**Setup and control**
+
+- One-click setup: **Connect** creates the bot's own companion from the plugin page (no keygen, no `config.yaml`, no restart), with **Turn off**, **Rotate key** and **Remove**
 - One-click updates from GitHub releases, or optional automatic updates that check each release's SHA-256 before installing
+- Config backups on every change, with one-click restore from the plugin page
+
+**Answering**
+
+- Custom commands with reply templates ([docs/TEMPLATES.md](docs/TEMPLATES.md)), and aliases; new built-in commands reach existing installs
+- Scope commands by channel, region, DM or hop count. The bot never replies on Public.
+- Small packets: long replies go out as numbered parts of at most 99 bytes, spaced apart, and anyone who missed one can send `2/3` to get it again
+- Scheduled announcements
+
+**Good on the air**
+
+- Waits for a quiet channel, keeps an hourly airtime budget that survives restarts, and lets the nearest bot answer when several hear the same request
+- Joins `#openbot` in a free channel slot (never overwriting one), where OpenBots share a signed status that chat apps don't show: each lists the others (`!openbots`), backs off when its neighbours are busy, and says when a neighbour runs a newer version
+- Per-sender limits that follow the sender across channels; admins who skip them
+- Bans by regular expression, and optional automatic bans for senders who keep hitting the limits
+- Optional, rate-limited replies telling senders their message had no region
+
+**Seeing the mesh**
+
+- Channel discovery: the hashtag channels active nearby, confirmed by decrypting traffic the radio hears (never storing it), with `!channel` and a notification when a new one turns up
+- Every node the bot has heard: search, sort, page through, positions on a map
+- A region table that pulls the regions CoreScope knows and marks the ones this radio has verified on air
+- Channel traffic by region: how much of each channel's traffic has no region
+- Usage charts for each command, user, channel and region, and the airtime the bot uses
+- Operator notifications by channel or DM: a new release, someone ignored, the bot started, a new channel found, or something that needs attention
 
 ## Install
 
@@ -73,6 +84,7 @@ The full walkthrough is in [docs/SETUP.md](docs/SETUP.md).
 - [TEMPLATES.md](docs/TEMPLATES.md): reply template syntax and examples
 - [CONTRACT.md](docs/CONTRACT.md): `config.json`, `runtime.json` and the command mailbox
 - [ATTRIBUTION.md](docs/ATTRIBUTION.md): licenses, data sources and what leaves the repeater
+- [CHANGELOG.md](CHANGELOG.md): what changed in each release
 
 ## Development
 

@@ -140,10 +140,10 @@ def test_custom_shortener_under_a_path_and_with_a_port():
 
 
 def test_custom_shortener_accepts_a_code_under_one_more_segment():
-    # txme.sh answers https://txme.sh/s/<code>
-    get = FakeGet(body="https://txme.sh/s/x7Unqi")
-    assert Shortener("custom", base_url="https://txme.sh", get=get).shorten(LONG) \
-        == "https://txme.sh/s/x7Unqi"
+    # some shorteners answer <base>/s/<code>
+    get = FakeGet(body="https://short.example.org/s/x7Unqi")
+    assert Shortener("custom", base_url="https://short.example.org", get=get).shorten(LONG) \
+        == "https://short.example.org/s/x7Unqi"
 
 
 @pytest.mark.parametrize("body", [
