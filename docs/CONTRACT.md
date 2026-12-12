@@ -398,8 +398,8 @@ Off until there is a target and an event is on. A `channel` target is a
 configured slot (hashtag or private), never a protected channel; `region` as
 for announcements. A `dm` target is a companion contact by full public key;
 the bot can only DM contacts the companion has, and reports the ones it
-can't. Each event goes to every target as one message clamped to 160 bytes,
-through the TX queue (kind `notify`). `max_per_hour` (1-60, at least the
+can't. Each event goes to every target as one message (in numbered parts
+when longer than one packet), through the TX queue (kind `notify`). `max_per_hour` (1-60, at least the
 number of targets) caps frames on the air across every event: one event to
 three targets counts three, and an event goes to every target or none. Extra
 ones are dropped. Events:

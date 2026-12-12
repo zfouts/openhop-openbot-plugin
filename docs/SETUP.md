@@ -227,8 +227,10 @@ configured (see [CoreScope map links](#corescope-map-links-optional)) the
 reply ends with a short link to that route on CoreScope's map. Without it,
 the reply is the hop count and hashes only.
 
-The reply always fits one frame. A long chain keeps its first and last hops
-and drops hashes from the middle, marked with `…`, so the link still fits.
+A long reply goes out as numbered parts (up to `limits.max_parts`), so every
+hop fits in most cases. When even that is too short, the chain keeps its
+first and last hops and drops hashes from the middle, marked with `…`. A link
+is used only when it fits whole in one part; it is never split.
 
 For hop names and distance instead, use the `{pathnames}` template token in
 a command of your own:
@@ -240,7 +242,8 @@ a command of your own:
 There, `~14.2mi` is the estimated distance (`>` instead of `~` when only part
 of the chain could be measured). A hop that cannot be named is shown as its
 hash; a trailing `?` means the hash matches more than one node. Long names are
-shortened to 10 and then 6 characters, then bare hashes, to stay in one frame.
+shortened to 10 and then 6 characters, then bare hashes, to fit the reply's
+parts.
 It resolves against this node's roster (plus CoreScope's nodes, when
 configured), and distances need positions: set `node.latitude`/`longitude`
 (or advertise a position on the companion).
@@ -371,12 +374,36 @@ connected to the companion.
 
 ## Airtime limits
 
+The air is shared, so the bot is careful about when and how much it sends. All
+of these are on the **Advanced** tab (Limits).
+
 | Setting | Default | Effect |
 |---|---|---|
 | `limits.tx_gap_s` | 2.5 | Minimum seconds between transmissions. |
 | `limits.tx_max_per_min` | 8 | Cap per minute. The rest wait. |
+| `limits.tx_airtime_s_per_hour` | 36 | Airtime budget per hour (36 s = 1% duty cycle), kept across restarts. A frame that would go over is dropped, not sent late. |
+| `limits.quiet_s` | 2 | Wait until nothing has been heard for this long. |
+| `limits.quiet_max_s` | 15 | ...but never longer than this, so a busy mesh can't silence the bot. |
+| `limits.yield_hop_s`, `yield_jitter_s` | 2, 2 | How long a yielding reply waits per hop, plus a random extra. |
+| `limits.max_packet_bytes` | 99 | Largest packet. Longer text goes out as numbered parts. |
+| `limits.max_parts` | 4 | Most parts per message; past that it is cut and ends with `…`. |
+| `limits.part_gap_s` | 10 | Gap between parts (quiet air comes on top). |
 
-Per-sender limits are in [their own section](#per-sender-limits).
+**Yielding.** Commands whose answer is the same from any bot (`!wx`, `!help`,
+your own commands; not `!path`, `!ping` and the others that depend on this
+bot) wait a little per hop, and stand down when another node answers the
+requester (`@[name]`) first, so the nearest bot answers. Each command has a
+**Yield to other bots** setting on the Commands tab.
+
+**Long replies.** A reply longer than one packet goes out as `@[bob] 1/3 ...`,
+`2/3 ...`, all parts or none. Anyone who missed one can send `2/3` (or `2 of 3`)
+within 10 minutes to get that part again.
+
+**Busy neighbours.** When OpenBots nearby report (on #openbot) that they used
+more than half their budget, this bot waits up to twice as long for quiet air.
+
+Per-sender limits are in [their own section](#per-sender-limits). The full
+rules are in CONTRACT.md (Sending).
 
 The Usage tab's **What the bot sent** shows how much airtime the bot actually
 uses, so you can tell whether these are set right. Airtime is estimated from
@@ -387,9 +414,17 @@ counts the bot's own transmission: every repeater that forwards a flood sends
 it again.
 
 Everything the bot sends (replies, unscoped replies, announcements, manual
-sends) goes through one queue. It holds at most 12 messages; beyond that they are dropped. Extra
-messages from one reply are spaced 5 s apart. Text is clamped to 160 bytes, cut
-on a character boundary, never mid-character.
+sends, notifications) goes through one queue of at most 24 messages; beyond
+that they are dropped.
+
+## Admins
+
+On the **Moderation** tab, add yourself (pick from the companion's contacts,
+or type a name and key). Admins skip the cooldowns, the per-sender cap and
+automatic bans; the airtime budget still applies. In a DM an admin is known by
+key. On a channel only the name is sent (MeshCore channel messages carry no
+key), so anyone using an admin's name skips the limits there too, but gains
+nothing else. Admins can hide a discovered channel by DM (`!channel del`).
 
 ## Per-sender limits
 
@@ -459,6 +494,31 @@ The bot sends nothing when it bans someone. The ban shows on the Moderation
 tab, with a **Lift** button, and as a `ban` entry in the activity list. It
 ends on its own. Automatic bans are kept in `openbot.db`, so they survive
 restarts.
+
+## Channel discovery (`!channel`)
+
+The bot finds the hashtag channels active nearby by trying names against
+traffic it hears on channels it hasn't joined; a name is listed once its key
+decrypts a packet. No message text is kept. Names come from common ones,
+your regions, CoreScope's channel list, `#tags` people mention, and
+`!channel add #name`.
+
+- `!channel`: the 5 busiest, from CoreScope's last 24 hours, `*` for heard
+  here.
+- `!channel add #name`: anyone can suggest one.
+- `!channel del #name`: admins, by DM.
+
+The **Channels** tab lists them all, with Hide/Show and a box to try a name.
+The `channels` notification tells you when a new one is found.
+
+## OpenBots on #openbot
+
+The bot joins `#openbot` in a free channel slot (never one in use; the
+**Also join** list on Scope & Regions). There, OpenBots share a signed status
+(version, uptime, airtime, load) at start and every 6 hours, as channel data
+that chat apps don't show. The **Channels** tab lists the others, `!openbots`
+on #openbot answers with them, and you get an `update` notification when a
+neighbour runs a newer version. Empty the Also join list to stay out.
 
 ## Unscoped traffic
 
@@ -718,6 +778,15 @@ in catalogue`. openHop keeps a `source` that is already set.
 
 openHop keeps the field through later installs and updates, uploaded or not.
 
+## Config backups
+
+The bot keeps a copy of the configuration every time it changes, and before
+an automatic update: the last 50, and one a day for 30 days, in
+`data/config_backups/`. On the **Advanced** tab, **Show backups** lists them;
+**Restore** loads one into the form (your companion address stays as it is),
+and Save applies it. **Download** saves a copy. They hold the same secrets as
+the configuration.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -760,5 +829,7 @@ Logs: the Plugins page, or `.../openhop.openbot/logs/plugin.log`. Set
   put it in `FAILED`.
 - **Upgrade**: the update button on the Status tab ([Updating](#updating)),
   or upload the new wheel. `data/` survives either way.
-- **Uninstall**: the manager asks whether to delete `data/` (and the roster
-  with it). The companion in `config.yaml` is yours to remove.
+- **Uninstall**: press **Remove** on the Status tab's Bot companion card
+  first if you want the bot's companion gone too, then uninstall on the
+  Plugins page; the manager asks whether to delete `data/` (and the roster
+  and config backups with it).

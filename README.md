@@ -54,15 +54,12 @@ You need openHop Repeater 1.1.4 or newer.
 
 1. Download the wheel from [Releases](https://github.com/zfouts/openhop-openbot-plugin/releases)
    and upload it on the repeater's **Plugins** page.
-2. Generate the bot's identity:
-   ```bash
-   /var/lib/openhop_repeater/plugins/openhop.openbot/current/venv/bin/openhop-openbot keygen
-   ```
-3. Add that identity under `identities.companions` in the repeater's
-   `config.yaml`, then restart the repeater. The bot needs its own companion,
-   because a companion accepts only one client at a time.
-4. Open the plugin's page. Set the node name, location and channels, then
-   save and enable the plugin.
+2. Enable the plugin and open its page. On **Status**, press **Connect**: it
+   creates the bot's own companion (a companion accepts only one client at a
+   time) with a new key, and points the bot at it. No `config.yaml` edit, no
+   restart.
+3. On **Node**, set the node name and position; on **Scope & Regions**, the
+   channels. Save.
 
 The full walkthrough is in [docs/SETUP.md](docs/SETUP.md).
 
@@ -73,6 +70,7 @@ The full walkthrough is in [docs/SETUP.md](docs/SETUP.md).
 - [SETUP.md](docs/SETUP.md): install, configuration, troubleshooting
 - [TEMPLATES.md](docs/TEMPLATES.md): reply template syntax and examples
 - [CONTRACT.md](docs/CONTRACT.md): `config.json`, `runtime.json` and the command mailbox
+- [ATTRIBUTION.md](docs/ATTRIBUTION.md): licenses, data sources and what leaves the repeater
 
 ## Development
 
@@ -83,11 +81,19 @@ pytest -q
 
 ## Credits
 
+- Weather data by [Open-Meteo.com](https://open-meteo.com/), licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Place search by [Nominatim](https://nominatim.org/). Data ©
+  [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under
+  the [ODbL](https://opendatacommons.org/licenses/odbl/).
 - [Dhovin's meshhub-bot-openhop](https://github.com/Dhovin/meshhub-bot-openhop/)
   set the openHop plugin pattern this follows.
-- Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).
-- Geocoding by [OpenStreetMap Nominatim](https://nominatim.org/). Data ©
-  OpenStreetMap contributors (ODbL).
+- [Porchlight](https://github.com/mutiny19/porchlight-openhop-plugin) inspired
+  several 2.0 features (ideas, not code).
+
+Every service, library and license, and what data leaves the repeater, is in
+[docs/ATTRIBUTION.md](docs/ATTRIBUTION.md) and on the plugin page's **About**
+tab.
 
 ## License
 

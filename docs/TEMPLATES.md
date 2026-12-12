@@ -16,8 +16,11 @@ with `{placeholders}`.
 - **Brace neutralising.** Inserted values have `{` and `}` turned into `(` and
   `)`, and newlines into spaces. A node that names itself `{stats}` cannot
   inject a placeholder.
-- **Byte cap.** The result is trimmed and clamped to 160 bytes of UTF-8, cut
-  on a character boundary. Non-ASCII characters cost 2 to 4 bytes each.
+- **Byte cap.** The result is trimmed and clamped to what the reply's parts
+  can hold (`limits.max_parts` packets of at most `limits.max_packet_bytes`;
+  see CONTRACT.md, Sending), cut on a character boundary. A reply longer than
+  one packet goes out as numbered parts. Non-ASCII characters cost 2 to 4
+  bytes each.
 - A reply that renders empty is not sent.
 
 Try a template offline:
