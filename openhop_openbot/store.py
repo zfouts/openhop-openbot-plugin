@@ -346,6 +346,43 @@ class Store:
         )
         return [_row(r) for r in rows]
 
+    # sort key -> column; NULLs (never heard of) always last
+    NODE_SORTS = {"name": "lower(name)", "type": "type", "last": "last_heard",
+                  "first": "first_heard", "hops": "last_hops", "snr": "last_snr",
+                  "adverts": "adverts"}
+
+    def search_nodes(self, q: str = "", type: str = "", sort: str = "last", offset: int = 0,
+                     limit: int = 100, desc: Optional[bool] = None) -> Dict[str, Any]:
+        """Every node known, filtered by name or key (``q``) and ``type``, a page
+        at a time: ``{nodes, total, offset, limit, types}`` (types: counts per
+        type for the search, before the type filter)."""
+        limit = max(1, min(int(limit or 100), 200))
+        offset = max(0, int(offset or 0))
+        where, args = [], []
+        q = str(q or "").strip().lower()
+        if q:
+            esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where.append("(lower(name) LIKE ? ESCAPE '\\' OR pubkey LIKE ? ESCAPE '\\')")
+            args += ["%" + esc + "%", esc + "%"]
+        base = (" WHERE " + " AND ".join(where)) if where else ""
+        types = {r["type"]: r["n"] for r in self._q(
+            "SELECT type, count(*) AS n FROM nodes%s GROUP BY type" % base, args)}
+        if type:
+            where.append("type = ?")
+            args.append(str(type))
+        cond = (" WHERE " + " AND ".join(where)) if where else ""
+        if sort not in self.NODE_SORTS:
+            sort, desc = "last", True
+        if desc is None:                # newest and most first by default, names A-Z
+            desc = sort in ("last", "adverts")
+        col = self.NODE_SORTS[sort]
+        order = "%s IS NULL, %s %s, lower(name), pubkey" % (col, col, "DESC" if desc else "ASC")
+        total = self._q("SELECT count(*) AS n FROM nodes" + cond, args)[0]["n"]
+        rows = self._q("SELECT * FROM nodes%s ORDER BY %s LIMIT ? OFFSET ?" % (cond, order),
+                       args + [limit, offset])
+        return {"nodes": [_row(r) for r in rows], "total": total, "offset": offset,
+                "limit": limit, "types": types}
+
     def counts(self) -> Dict[str, int]:
         r = self._q(
             """SELECT (SELECT count(*) FROM nodes) AS nodes,

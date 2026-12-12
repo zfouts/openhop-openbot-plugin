@@ -465,6 +465,13 @@ function chips(arr, o = {}) {
   return wrap;
 }
 
+/* A position as a link to it on OpenStreetMap, or '' when there is none. */
+function mapLink(lat, lon, label) {
+  if (lat == null || lon == null || (Math.abs(lat) < 1e-6 && Math.abs(lon) < 1e-6)) return '';
+  const la = Number(lat).toFixed(5), lo = Number(lon).toFixed(5);
+  return h('a', { href: 'https://www.openstreetmap.org/?mlat=' + la + '&mlon=' + lo + '#map=14/' + la + '/' + lo,
+    target: '_blank', rel: 'noopener', title: 'Open on OpenStreetMap', text: label || (Number(lat).toFixed(4) + ', ' + Number(lon).toFixed(4)) });
+}
 const channelNames = () => [...(cfg.channels || []).map((c) => c.name).filter(Boolean)];
 const chanNorm = (n) => String(n || '').trim().replace(/^#/, '').trim().toLowerCase();
 const regionNames = () => [...(cfg.regions || [])];
@@ -480,8 +487,23 @@ async function waitResult(id, ms) {
   }
   return null;
 }
+/* A read-only action (a search): sent with the last saved config, so unsaved
+ * edits are neither saved nor lost, and no confirmation is needed. */
+async function runQuery(action, args, o = {}) {
+  try {
+    const payload = await fetchConfig();
+    const id = 'q-' + Math.floor(Date.now() / 1000) + '-' + Math.random().toString(36).slice(2, 6);
+    payload._cmd = { id, action, args: args || {} };
+    await postConfig(payload);
+    return { id, result: await waitResult(id, o.timeout || 10000) };
+  } catch (e) {
+    if (!e.auth) toast('Action failed: ' + e.message, true);
+    return null;
+  }
+}
 /* Returns {id, result|null} or null when aborted/failed. */
 async function runAction(action, args, o = {}) {
+  if (o.readOnly) return runQuery(action, args, o);
   try {
     if (isDirty()) {
       const errs = validate();
@@ -663,7 +685,7 @@ function updCard(box) {
       state = pill('Up to date', 'ok');
       if (running && cmpVer(running, i.latestVersion) > 0) hint = 'Running ' + running + ', newer than the latest release ' + latest + '.';
     } else if (upd.state === 'ok') { state = pill('No releases'); hint = 'The repository has no published release yet.'; }
-    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
+    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), v instanceof Node ? h('dd', {}, v) : h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
     box.replaceChildren(h('div', { class: 'card' }, h('h3', { text: 'Updates' }),
       h('p', {}, state),
       kv([['Running', running ? 'v' + running : null], ['Latest release', latest], ['Checked', upd.at ? clock(upd.at) : null]]),
@@ -716,7 +738,7 @@ function tabStatus() {
     const s = (rt && rt.status) || {};
     const empty = !rt || !Object.keys(rt).length;
     const c = (rt && rt.counters) || {};
-    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
+    const kv = (pairs) => h('dl', { class: 'kv' }, pairs.map(([k, v]) => [h('dt', { text: k }), v instanceof Node ? h('dd', {}, v) : h('dd', { text: v == null || v === '' ? '-' : String(v) })]));
     const pill = (txt, good) => h('span', { class: 'pill ' + (good === true ? 'ok' : good === false ? 'warn' : ''), text: txt });
     const seen = (rt && rt.regions_seen) || {};
     const max = Math.max(1, ...Object.values(seen).map(Number));
@@ -725,7 +747,7 @@ function tabStatus() {
       compBox,
       h('div', { class: 'grid three' },
         h('div', { class: 'card' }, h('h3', { text: 'Node' }),
-          kv([['Name', s.node_name], ['Key', s.pubkey ? s.pubkey.slice(0, 8) + '…' + s.pubkey.slice(-8) : null], ['Position', s.latitude != null && s.longitude != null ? s.latitude + ', ' + s.longitude : null], ['Radio', s.radio ? radioLabel(s.radio) : null]])),
+          kv([['Name', s.node_name], ['Key', s.pubkey ? s.pubkey.slice(0, 8) + '…' + s.pubkey.slice(-8) : null], ['Position', mapLink(s.latitude, s.longitude) || null], ['Radio', s.radio ? radioLabel(s.radio) : null]])),
         h('div', { class: 'card' }, h('h3', { text: 'CoreScope' }),
           h('p', {}, pill(cfg.corescope.enabled ? 'on' : 'off', cfg.corescope.enabled ? true : undefined)),
           h('p', { class: 'hint', text: cfg.corescope.enabled ? (cfg.corescope.base_url || 'No base URL set.') + ' · links via ' + shortenerLabel(cfg.corescope) + (hasMpath() ? ' · !mpath on' : '') + (cfg.corescope.regions !== false ? ' · region list on' : ' · region list off') : '!path replies with hop hashes only; !mpath is silent; no CoreScope region list.' })),
@@ -1803,25 +1825,83 @@ function tabActivity() {
   refresh();
   return { el: h('div', {}, h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Activity' }), filters), h('div', { class: 'card' }, log)), refresh };
 }
-let nodeQ = '';
+/* Every node the bot knows, searched and sorted by the bot (store.search_nodes),
+ * a page at a time. */
+const NODES = { q: '', type: '', sort: 'last', desc: true, offset: 0, data: null, loading: false, err: '' };
+const NODE_COLS = [['name', 'Name'], ['type', 'Type'], [null, 'Key'], ['last', 'Last heard'], ['first', 'First heard'],
+  ['hops', 'Hops', 'num'], ['snr', 'SNR', 'num'], ['adverts', 'Adverts', 'num'], [null, 'Position']];
 function tabNodes() {
   const body = h('div');
-  const q = h('input', { type: 'search', placeholder: 'Filter by name, key or type', 'aria-label': 'Filter nodes', autocomplete: 'off' });
-  q.value = nodeQ; q.addEventListener('input', () => { nodeQ = q.value; refresh(); });
-  const refresh = () => {
-    const r = (rt && rt.roster) || {};
-    const all = r.recent || [];
-    const f = nodeQ.trim().toLowerCase();
-    const rows = all.filter((n) => !f || [n.name, n.pubkey, n.type].some((x) => String(x || '').toLowerCase().includes(f)));
-    body.replaceChildren(
-      h('div', { class: 'row', style: 'margin-bottom:8px' }, h('span', { class: 'pill', text: (r.nodes ?? 0) + ' nodes known' }), h('span', { class: 'pill', text: (r.repeaters ?? 0) + ' repeaters' }), h('span', { class: 'muted small', text: 'Showing ' + rows.length + ' of the ' + all.length + ' most recent' })),
-      rows.length ? h('div', { class: 'tablewrap card' }, h('table', {}, h('thead', {}, h('tr', {}, ['Name', 'Type', 'Key', 'Last heard', 'Hops', 'SNR', 'Position'].map((t, i) => h('th', { class: i >= 4 && i < 6 ? 'num' : '', text: t })))),
-        h('tbody', {}, rows.map((n) => h('tr', {}, h('td', { text: n.name || '(unnamed)' }), h('td', { text: n.type || '' }), h('td', { class: 'mono', text: n.pubkey || '' }), h('td', { text: ago(n.last_heard) }),
-          h('td', { class: 'num', text: n.hops ?? '' }), h('td', { class: 'num', text: n.snr ?? '' }), h('td', { class: 'mono', text: n.latitude != null && n.longitude != null ? n.latitude + ', ' + n.longitude : '' }))))))
-        : h('p', { class: 'muted', text: all.length ? 'No nodes match the filter.' : 'No nodes heard yet.' }));
+  const q = h('input', { type: 'search', placeholder: 'Name, or the start of a key', 'aria-label': 'Search nodes', autocomplete: 'off' });
+  q.value = NODES.q;
+  const typeSel = h('select', { 'aria-label': 'Node type', style: 'width:auto' });
+  let timer = null;
+  const load = async () => {
+    NODES.loading = true; NODES.err = ''; paint();
+    const r = await runAction('nodes', { q: NODES.q, type: NODES.type, sort: NODES.sort, desc: NODES.desc, offset: NODES.offset, limit: 100 }, { readOnly: true, timeout: 15000 });
+    NODES.loading = false;
+    const res = r && r.result;
+    if (!res) NODES.err = r ? 'The bot did not answer. Is it running?' : 'Could not ask the bot.';
+    else if (!res.ok) NODES.err = res.error || 'The search failed.';
+    else NODES.data = res;
+    paint();
   };
-  refresh();
-  return { el: h('div', {}, h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Nodes' }), q), body), refresh };
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { NODES.q = q.value.trim(); NODES.offset = 0; load(); }, 500); });
+  q.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { clearTimeout(timer); NODES.q = q.value.trim(); NODES.offset = 0; load(); } });
+  typeSel.addEventListener('change', () => { NODES.type = typeSel.value; NODES.offset = 0; load(); });
+  const sortBy = (key) => () => {
+    if (NODES.sort === key) NODES.desc = !NODES.desc;
+    else { NODES.sort = key; NODES.desc = key === 'last' || key === 'adverts'; }
+    NODES.offset = 0; load();
+  };
+  const paint = () => {
+    const d = NODES.data;
+    const types = (d && d.types) || {};
+    const all = Object.values(types).reduce((a, b) => a + b, 0);
+    typeSel.replaceChildren(h('option', { value: '', text: 'All types' + (d ? ' (' + all + ')' : '') }),
+      ...Object.keys(types).sort().map((t) => h('option', { value: t, text: t + ' (' + types[t] + ')' })));
+    typeSel.value = NODES.type;
+    const head = h('tr', {}, NODE_COLS.map(([key, label, cls]) => {
+      const on = key && NODES.sort === key;
+      return h('th', { class: cls || '', 'aria-sort': on ? (NODES.desc ? 'descending' : 'ascending') : null },
+        key ? h('button', { type: 'button', class: 'th-sort' + (on ? ' on' : ''), onclick: sortBy(key), text: label + (on ? (NODES.desc ? ' ▼' : ' ▲') : '') }) : label);
+    }));
+    const rows = (d && d.nodes) || [];
+    const from = d ? d.offset + 1 : 0, to = d ? d.offset + rows.length : 0;
+    const pager = d && d.total > d.limit ? h('div', { class: 'row' },
+      h('button', { type: 'button', text: 'Previous', disabled: NODES.loading || d.offset === 0, onclick: () => { NODES.offset = Math.max(0, d.offset - d.limit); load(); } }),
+      h('button', { type: 'button', text: 'Next', disabled: NODES.loading || to >= d.total, onclick: () => { NODES.offset = d.offset + d.limit; load(); } })) : null;
+    body.replaceChildren(...[      // the DOM prints null as "null": drop empty slots
+      h('div', { class: 'row', style: 'margin-bottom:8px' },
+        h('span', { class: 'muted small grow', text: NODES.loading ? 'Searching…' : d ? (d.total ? 'Showing ' + from + '–' + to + ' of ' + d.total.toLocaleString() : '') : '' }), pager),
+      NODES.err ? h('p', { class: 'bad', text: NODES.err }) : null,
+      rows.length ? h('div', { class: 'tablewrap card' + (NODES.loading ? ' busy' : '') }, h('table', {}, h('thead', {}, head),
+        h('tbody', {}, rows.map((n) => h('tr', {},
+          h('td', { text: n.name || '(unnamed)' }), h('td', { text: n.type || '' }),
+          h('td', { class: 'mono', title: n.pubkey, text: String(n.pubkey || '').slice(0, 8) }),
+          h('td', { title: n.last_heard ? new Date(n.last_heard * 1000).toLocaleString() : '', text: n.last_heard ? ago(n.last_heard) : '' }),
+          h('td', { title: n.first_heard ? new Date(n.first_heard * 1000).toLocaleString() : '', text: n.first_heard ? ago(n.first_heard) : '' }),
+          h('td', { class: 'num', text: n.hops ?? '' }), h('td', { class: 'num', text: n.snr ?? '' }), h('td', { class: 'num', text: n.adverts ?? '' }),
+          h('td', {}, mapLink(n.latitude, n.longitude)))))))
+        : d && !NODES.loading ? h('p', { class: 'muted', text: NODES.q || NODES.type ? 'No nodes match.' : 'No nodes heard yet. They appear as the radio hears adverts and messages.' })
+          : NODES.loading ? null : h('p', { class: 'muted', text: 'Loading nodes…' }),
+      pager ? h('div', { style: 'margin-top:8px' }, pager.cloneNode(true)) : null].filter(Boolean));
+    // cloneNode drops listeners: rebuild the bottom pager's handlers
+    if (pager) {
+      const [prev, next] = body.lastChild.querySelectorAll('button');
+      prev.onclick = () => { NODES.offset = Math.max(0, d.offset - d.limit); load(); };
+      next.onclick = () => { NODES.offset = d.offset + d.limit; load(); };
+    }
+  };
+  paint();
+  load();
+  const r = (rt && rt.roster) || {};
+  return { el: h('div', {},
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow', text: 'Nodes' }),
+      h('span', { class: 'pill', text: (r.nodes ?? 0) + ' nodes known' }), h('span', { class: 'pill', text: (r.repeaters ?? 0) + ' repeaters' })),
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, h('div', { class: 'grow' }, q), typeSel,
+      h('button', { type: 'button', text: 'Refresh', onclick: load })),
+    body) };
 }
 
 // ---------------------------------------------------------------- tab: channels

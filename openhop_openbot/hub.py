@@ -1761,6 +1761,18 @@ class Hub:
                 raise ValueError("give a name to test")
             return {"name": name,
                     "banned": await asyncio.to_thread(self.engine.ban_reason, name)}
+        if action == "nodes":
+            desc = args.get("desc")
+            page = await asyncio.to_thread(
+                self.store.search_nodes, str(args.get("q") or ""), str(args.get("type") or ""),
+                str(args.get("sort") or "last"), int(args.get("offset") or 0),
+                int(args.get("limit") or 100), desc if isinstance(desc, bool) else None)
+            page["nodes"] = [{"pubkey": r["pubkey"], "name": r["name"], "type": r["type"],
+                              "first_heard": r["first_heard"], "last_heard": r["last_heard"],
+                              "hops": r["last_hops"], "snr": r["last_snr"], "path": r["last_path"],
+                              "adverts": r["adverts"], "latitude": r["lat"], "longitude": r["lon"]}
+                             for r in page["nodes"]]
+            return page
         if action == "backups":
             return {"backups": await asyncio.to_thread(self.backups.list)}
         if action == "backup_get":
