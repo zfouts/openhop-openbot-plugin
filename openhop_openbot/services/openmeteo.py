@@ -2,7 +2,8 @@
 
 Open-Meteo (https://open-meteo.com) is free for non-commercial use, needs no
 key, and covers the whole world. Its data is CC BY 4.0; the attribution is in
-docs/ATTRIBUTION.md and on the plugin page's About tab. One request per forecast: current conditions plus three days,
+docs/ATTRIBUTION.md and on the plugin page's About tab. One request per
+forecast: current conditions plus three days,
 in the forecast location's own time zone (``timezone=auto``), so "Tue"
 means Tuesday where the place is, not where the node is.
 """

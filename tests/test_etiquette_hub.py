@@ -7,7 +7,7 @@ import pytest
 
 from openhop_openbot.hub import Hub
 
-from .helpers import chan_hash, channel_msg, grp_frame
+from .helpers import chan_hash, grp_frame
 from .test_hub import FakeClient, deliver
 
 

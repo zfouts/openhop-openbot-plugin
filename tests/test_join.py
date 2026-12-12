@@ -2,7 +2,6 @@
 
 import json
 
-import pytest
 
 from openhop_openbot.config import deep_merge, defaults, validate
 from openhop_openbot.hub import Hub
@@ -48,7 +47,8 @@ async def test_joins_the_first_free_slot_without_touching_others(tmp_path):
 async def test_a_slot_already_holding_it_is_reused(tmp_path):
     h = make(tmp_path, {7: "#openbot"})
     await h._provision_channels()
-    assert (7, "#openbot") not in h.client.writes and all(w[1] != "#openbot" for w in h.client.writes)
+    assert (7, "#openbot") not in h.client.writes
+    assert all(w[1] != "#openbot" for w in h.client.writes)
     assert h.slots[7]["name"] == "#openbot"
 
 

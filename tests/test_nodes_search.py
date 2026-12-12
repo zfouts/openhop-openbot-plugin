@@ -64,7 +64,6 @@ def test_unknown_sort_is_newest_first(store):
 
 
 async def test_hub_action(tmp_path):
-    import json
     from openhop_openbot.hub import Hub
     (tmp_path / "config.json").write_text("{}")
     h = Hub(tmp_path / "config.json", tmp_path)

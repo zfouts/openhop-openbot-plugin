@@ -2,7 +2,6 @@
 
 import os
 
-import pytest
 
 from openhop_openbot.mesh.discovery import (
     BUILTIN_NAMES,

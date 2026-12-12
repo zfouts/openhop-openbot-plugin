@@ -4,6 +4,50 @@ Each release's section here is copied into its GitHub release notes, which
 openHop's update card shows before you update. Releases before 2.0.0 are on
 the [releases page](https://github.com/zfouts/openhop-openbot-plugin/releases).
 
+## 2.1.0
+
+A redesigned plugin page, built to be easier to use. The bot itself is
+unchanged: settings and data are kept, and nothing behaves differently on the
+air.
+
+### Changed
+
+- **New layout:** a sidebar grouped by what you come to do (Monitor, Replies,
+  Mesh, Safety, Services, System), with a one-line description on every page.
+  On a phone the sidebar becomes a menu.
+- **Find a setting** (Ctrl+K, or ⌘K on a Mac) jumps to any page or setting.
+- **Saving:** a bar appears at the bottom only when something is unsaved. It
+  says which pages have changes, and lists any problems with a link to the
+  page that has each one. The pages with changes are also marked in the
+  sidebar.
+- **Overview** (was Status) opens with the bot's state in plain words and one
+  Turn off / Turn on button. Its counters have readable names, airtime is a
+  bar, and the latest activity and where requests come from are on the same
+  page. Settings the bot skipped as unusable are now shown here.
+- **Node & companion** holds the bot's name, position, companion (Rotate key,
+  Remove) and updates.
+- **Commands:** switch a command on or off from the list, and filter the list.
+  Each command has **Insert a value** under its reply, and **Try it** to see
+  the answer as it would look on air. ID, cooldown, aliases and yielding are
+  under **More options**.
+- **Channels** now has every channel setting: the channels on the radio
+  (**Write to the radio** reports each slot in words), where the bot answers,
+  Also join, and the channels heard nearby, which have an **Add to radio**
+  button. **Regions & scope** keeps regions, distance and direct messages.
+- **Activity:** search, filter by kind, pause the list while you read it. A
+  reply shows under the request it answers.
+- **Usage** shows one view at a time: requests, what the bot sent, or channel
+  traffic.
+- **Nodes:** names with their key underneath, a map link, and one block per
+  node on a phone.
+- The settings pages use on/off switches and show units beside numbers. Long
+  explanations are behind "How this works".
+- Confirmations open inside the page instead of the browser's pop-up.
+  Deleting a command, an announcement or a channel slot can be undone from the
+  message that follows.
+- Results from the bot (tests, writing channels, test notifications) are
+  plain sentences instead of raw data.
+
 ## 2.0.0
 
 A bigger release: the bot is more careful on the air, sends long replies in

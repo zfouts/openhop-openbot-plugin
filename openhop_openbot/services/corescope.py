@@ -316,7 +316,9 @@ class CoreScope:
         rows = data.get("channels") if isinstance(data, dict) else None
         if status != 200 or not isinstance(rows, list):
             err = data.get("error") if isinstance(data, dict) else None
-            raise CoreScopeError("channel list: HTTP %s %s" % (status, err or "unexpected response"))
+            raise CoreScopeError(
+                "channel list: HTTP %s %s" % (status, err or "unexpected response")
+            )
         out, seen = [], set()
         for row in rows:
             name = valid_name(row.get("name")) if isinstance(row, dict) else None

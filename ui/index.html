@@ -5,36 +5,78 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>OpenBot</title>
-<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/overview.css">
+<link rel="stylesheet" href="css/monitor.css">
+<link rel="stylesheet" href="css/replies.css">
+<link rel="stylesheet" href="css/mesh.css">
+<link rel="stylesheet" href="css/safety.css">
+<link rel="stylesheet" href="css/services.css">
 </head>
 <body>
 <a class="skip" href="#view">Skip to content</a>
-<header class="top">
-  <div class="brand">
-    <img class="logo" src="icon.png" alt="" width="32" height="32">
-    <h1>OpenBot</h1>
-    <span id="conn" class="pill" role="status">Loading</span>
-    <span id="ver" class="muted small"></span>
-  </div>
-  <div class="actions">
-    <span id="dirty" class="dirty" hidden>Unsaved changes</span>
-    <button id="btn-revert" type="button" disabled>Revert</button>
-    <button id="btn-save" type="button" class="primary" disabled>Save</button>
-  </div>
-</header>
-<div class="shell">
-  <nav class="side" id="tabs" aria-label="Sections"></nav>
-  <div class="content">
-    <label class="navsel"><span class="lbl">Section</span><select id="navsel"></select></label>
-    <div id="update" class="banner update" role="status" hidden></div>
-    <div id="banner" class="banner" role="status" hidden></div>
-    <div id="problems" class="problems" role="alert" hidden></div>
-    <div id="auth" hidden></div>
-    <main id="view" tabindex="-1"><p class="muted pad">Loading configuration...</p></main>
+<div class="app" id="app">
+  <aside class="side" id="side">
+    <div class="brand">
+      <img class="logo" src="icon.png" alt="" width="36" height="36">
+      <div><b>OpenBot</b><span id="ver"></span></div>
+    </div>
+    <button id="conn" type="button" class="conn" title="Open the overview">Loading</button>
+    <button id="btn-find" type="button" class="find"><span>Find a setting</span><kbd id="find-kbd">Ctrl K</kbd></button>
+    <nav id="tabs" aria-label="Sections"></nav>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="main">
+    <header class="topbar">
+      <button id="btn-menu" type="button" class="menu" aria-label="Open the menu" aria-controls="side" aria-expanded="false">&#9776;</button>
+      <b id="topbar-title">OpenBot</b>
+      <button id="conn-m" type="button" class="conn" aria-label="Bot status"></button>
+    </header>
+    <div class="content" id="content">
+      <div id="update" class="banner update" role="status" hidden></div>
+      <div id="banner" class="banner" role="status" hidden></div>
+      <div id="auth" hidden></div>
+      <div id="page">
+        <header class="page-head">
+          <div class="titles"><h1 id="page-title"></h1><p id="page-desc"></p></div>
+          <div class="actions" id="page-actions"></div>
+        </header>
+        <main id="view" tabindex="-1"><p class="muted pad">Loading configuration...</p></main>
+      </div>
+    </div>
+    <div class="savebar" id="savebar" role="region" aria-label="Unsaved changes" hidden>
+      <div class="in">
+        <div class="msg" role="status"><b id="save-title"></b><span id="save-sub"></span></div>
+        <button id="btn-revert" type="button">Discard</button>
+        <button id="btn-save" type="button" class="primary">Save changes</button>
+        <ul class="problems" id="problems" hidden></ul>
+      </div>
+    </div>
   </div>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <noscript><p class="pad">This console needs JavaScript.</p></noscript>
-<script src="app.js"></script>
+<script src="js/core.js"></script>
+<script src="js/kit.js"></script>
+<script src="js/updates.js"></script>
+<script src="js/companion.js"></script>
+<script src="js/tabs/status.js"></script>
+<script src="js/tabs/activity.js"></script>
+<script src="js/tabs/usage.js"></script>
+<script src="js/tabs/nodes.js"></script>
+<script src="js/tabs/commands.js"></script>
+<script src="js/tabs/announce.js"></script>
+<script src="js/tabs/send.js"></script>
+<script src="js/tabs/scope.js"></script>
+<script src="js/tabs/channels.js"></script>
+<script src="js/tabs/moderation.js"></script>
+<script src="js/tabs/notify.js"></script>
+<script src="js/tabs/corescope.js"></script>
+<script src="js/tabs/weather.js"></script>
+<script src="js/tabs/node.js"></script>
+<script src="js/tabs/advanced.js"></script>
+<script src="js/tabs/about.js"></script>
+<script src="js/shell.js"></script>
 </body>
 </html>

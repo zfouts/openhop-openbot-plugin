@@ -67,12 +67,12 @@ You need openHop Repeater 1.1.4 or newer.
 
 1. Download the wheel from [Releases](https://github.com/zfouts/openhop-openbot-plugin/releases)
    and upload it on the repeater's **Plugins** page.
-2. Enable the plugin and open its page. On **Status**, press **Connect**: it
+2. Enable the plugin and open its page. On **Overview** (or the **Companion** card on **Node & companion**), press **Connect**: it
    creates the bot's own companion (a companion accepts only one client at a
    time) with a new key, and points the bot at it. No `config.yaml` edit, no
    restart.
-3. On **Node**, set the node name and position; on **Scope & Regions**, the
-   channels. Save.
+3. On **Node & companion**, set the node name and position; on **Regions &
+   scope**, the regions; on **Channels**, the channels. Save.
 
 The full walkthrough is in [docs/SETUP.md](docs/SETUP.md).
 
@@ -107,7 +107,7 @@ pytest -q
 
 Every service, library and license, and what data leaves the repeater, is in
 [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md) and on the plugin page's **About**
-tab.
+page.
 
 ## License
 

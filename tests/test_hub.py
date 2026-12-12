@@ -144,8 +144,19 @@ def test_manifest_matches_defaults_and_ships_ui():
     assert tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"] == __version__
     assert (root / manifest["ui"]["entry"]).is_file()
     pyproject = (root / "pyproject.toml").read_text()
-    for f in ("ui/index.html", "ui/app.js", "ui/styles.css", "ui/icon.png"):
+    for f in ("ui/index.html", "ui/icon.png"):
         assert (root / f).is_file() and f in pyproject
+    # every stylesheet and script the page loads is a file a packaged pattern covers
+    import re
+    page = (root / "ui/index.html").read_text()
+    loaded = re.findall(r'(?:href|src)="((?:css|js)/[^"]+)"', page)
+    assert loaded
+    for f in loaded:
+        assert (root / "ui" / f).is_file(), f
+        assert "ui/%s/*.%s" % (f.rsplit("/", 1)[0], f.rsplit(".", 1)[1]) in pyproject, f
+    on_disk = {str(p.relative_to(root / "ui")) for p in (root / "ui").rglob("*")
+               if p.suffix in (".js", ".css")}
+    assert on_disk == set(loaded)
 
 
 def _hub_with(tmp_path, cfg):
